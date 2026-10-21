@@ -1,6 +1,6 @@
 .main-layout {
   display: flex;
-  
+
   height: 100vh;
   width: 100%;
 
@@ -29,4 +29,4 @@
 }
 
 /* Desktop */
-@media (width >= 1024px) { }
+@media (width >=1024px) {}

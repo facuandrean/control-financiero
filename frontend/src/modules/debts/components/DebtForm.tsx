@@ -80,7 +80,8 @@ export const DebtForm = ({
         initialAmount: Number(data.amount || data.totalAmount || 0),
         description: data.description || 'Cargo inicial',
         date: data.date || today,
-        accountID: data.accountID ? data.accountID : null,
+        // Una deuda nueva no se ata a una cuenta bancaria: los pagos se asocian luego desde la libreta
+        accountID: existingDebt && data.accountID ? data.accountID : null,
       },
       existingDebt?.id
     );
@@ -186,15 +187,17 @@ export const DebtForm = ({
               errors={errors}
             />
 
-            <Select
-              formID={formId}
-              name="accountID"
-              label="Cuenta bancaria vinculada (Opcional)"
-              placeholder="Ninguna (no afectar cuenta bancaria)"
-              control={control}
-              errors={errors}
-              options={accountOptions}
-            />
+            {existingDebt && (
+              <Select
+                formID={formId}
+                name="accountID"
+                label="Cuenta bancaria vinculada (Opcional)"
+                placeholder="Ninguna (no afectar cuenta bancaria)"
+                control={control}
+                errors={errors}
+                options={accountOptions}
+              />
+            )}
           </>
         );
       }}

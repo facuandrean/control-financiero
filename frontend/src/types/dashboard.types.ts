@@ -28,6 +28,10 @@ export interface PendingInstallmentItem {
   amount: number;
   date: string;
   cardName: string;
+  bankName?: string;
+  closingDay?: number | null;
+  dueDate?: number | null;
+  totalCardDebt?: number;
   accountID: string;
   status: string;
   installmentGroupId?: string | null;

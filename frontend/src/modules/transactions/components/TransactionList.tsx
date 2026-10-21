@@ -5,6 +5,7 @@ import {
   BsTrash,
 } from 'react-icons/bs';
 import type { Transaction } from '../../../types/transaction.types';
+import { cleanDateString } from '../../../utils/date.utils';
 import './transactionList.css';
 
 interface TransactionListProps {
@@ -26,7 +27,7 @@ export const TransactionList = ({
     }).format(val);
 
   const formatGroupDate = (dateKey: string) => {
-    const parts = dateKey.split('T')[0].split('-');
+    const parts = cleanDateString(dateKey).split('-');
     if (parts.length === 3) {
       const year = parseInt(parts[0], 10);
       const month = parseInt(parts[1], 10) - 1;
@@ -66,7 +67,7 @@ export const TransactionList = ({
   // Agrupar por fecha (YYYY-MM-DD)
   const groupedTransactions: Record<string, Transaction[]> = {};
   transactions.forEach((tx) => {
-    const dateKey = tx.date ? tx.date.split('T')[0] : 'Sin fecha';
+    const dateKey = tx.date ? cleanDateString(tx.date) : 'Sin fecha';
     if (!groupedTransactions[dateKey]) {
       groupedTransactions[dateKey] = [];
     }

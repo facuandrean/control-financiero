@@ -2,12 +2,17 @@ import { db } from "../../core/db/db";
 import { accounts } from "./accounts.schema";
 import { AppError } from "../../core/utils/AppError";
 import { Account, CreateAccountInput, NewAccount, UpdateAccountInput } from "./accounts.types";
-import { and, eq, sql } from "drizzle-orm";
+import { and, asc, eq, sql } from "drizzle-orm";
 import crypto from "crypto";
 
 export const accountService = {
   getAllAccounts: async (userID: string): Promise<Account[]> => {
-    const allAccounts = await db.select().from(accounts).where(eq(accounts.userID, userID)).all();
+    const allAccounts = await db
+      .select()
+      .from(accounts)
+      .where(eq(accounts.userID, userID))
+      .orderBy(asc(accounts.name))
+      .all();
     if (!allAccounts) {
       throw new AppError("No se encontraron cuentas", 404, "ACCOUNTS_NOT_FOUND");
     }
@@ -23,8 +28,21 @@ export const accountService = {
   },
 
   createAccount: async (data: CreateAccountInput & { userID: string }): Promise<NewAccount> => {
+    const typeStr = (data.type || "").toLowerCase();
+    const tagStr = (data.tag || "").toLowerCase();
+    const isCreditCard =
+      typeStr.includes("crédito") ||
+      typeStr.includes("credito") ||
+      typeStr.includes("credit") ||
+      tagStr.includes("crédito") ||
+      tagStr.includes("credito") ||
+      tagStr.includes("credit");
+
+    const finalAmount = isCreditCard ? 0 : (data.amount ?? 0);
+
     const newAccount = await db.insert(accounts).values({
       ...data,
+      amount: finalAmount,
       userID: data.userID,
       id: crypto.randomUUID(),
       status: "Active",

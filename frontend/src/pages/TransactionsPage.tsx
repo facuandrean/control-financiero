@@ -99,11 +99,11 @@ export const TransactionsPage = ({ section }: TransactionsPageProps) => {
 
     if (searchTerm.trim()) {
       const term = searchTerm.toLowerCase();
-      const entityMatch = t.entity?.name?.toLowerCase().includes(term);
-      const categoryMatch = t.category?.name?.toLowerCase().includes(term);
-      const accountMatch = t.account?.name?.toLowerCase().includes(term);
-      const toAccountMatch = t.toAccount?.name?.toLowerCase().includes(term);
-      const descMatch = t.description?.toLowerCase().includes(term);
+      const entityMatch = Boolean(t.entity?.name?.toLowerCase()?.includes(term));
+      const categoryMatch = Boolean(t.category?.name?.toLowerCase()?.includes(term));
+      const accountMatch = Boolean(t.account?.name?.toLowerCase()?.includes(term));
+      const toAccountMatch = Boolean(t.toAccount?.name?.toLowerCase()?.includes(term));
+      const descMatch = Boolean(t.description?.toLowerCase()?.includes(term));
 
       return (
         entityMatch ||
@@ -337,11 +337,10 @@ export const TransactionsPage = ({ section }: TransactionsPageProps) => {
               </div>
             ) : (
               <p
-                className="text-muted mb-0 mt-1 d-flex align-items-center gap-3"
+                className="text-muted mb-0 mt-1"
                 style={{ fontSize: '0.9rem' }}
               >
-                <BsInfoCircle size={16} />
-                Esta acción revertirá automáticamente el saldo de las cuentas involucradas.
+                <BsInfoCircle size={14} /> Esta acción revertirá automáticamente el saldo de las cuentas involucradas.
               </p>
             )}
           </>

@@ -1,5 +1,6 @@
 import { BsTrash, BsPlusCircle, BsCashCoin, BsCalendar3, BsPencil } from 'react-icons/bs';
 import type { Debt, DebtMovement } from '../../../types/debt.types';
+import { cleanDateString } from '../../../utils/date.utils';
 import './debtCard.css';
 
 interface DebtTimelineProps {
@@ -26,12 +27,12 @@ export const DebtTimeline = ({
 
   const formatDate = (dateString?: string | null) => {
     if (!dateString) return '';
-    const cleanDate = dateString.split('T')[0];
+    const cleanDate = cleanDateString(dateString);
     const parts = cleanDate.split('-');
 
     if (parts.length === 3 && parts[0].length === 4) {
       const [year, month, day] = parts;
-      return `${day.split(' ')[0]}/${month.padStart(2, '0')}/${year}`;
+      return `${day.padStart(2, '0')}/${month.padStart(2, '0')}/${year}`;
     }
     const d = new Date(dateString);
     if (!isNaN(d.getTime())) {

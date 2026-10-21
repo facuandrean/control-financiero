@@ -1,5 +1,6 @@
 import type { Account } from '../../../types/account.types';
 import { BsCash, BsBank, BsCreditCard, BsWallet2, BsPiggyBank, BsPencil, BsArrowDown, BsArrowUp } from "react-icons/bs";
+import { getAccountTagColors } from '../../../utils/account.utils';
 import './accountDetails.css';
 
 /**
@@ -52,15 +53,7 @@ export const AccountDetails = ({ account, onEdit, onDeactivate, onReactivate }: 
   /**
    * Returns a solid pastel color for borders or icons based on the account tag.
    */
-  const getSolidPastelColor = () => {
-    switch (account.tag) {
-      case 'efectivo': return '#059669';
-      case 'crédito': return '#c46262';
-      case 'billetera': return '#2563eb';
-      case 'ahorro': return '#d97706';
-      default: return '#7c3aed';
-    }
-  };
+  const getSolidPastelColor = () => getAccountTagColors(account.tag).solid;
 
   return (
     <div className="account-details-card">

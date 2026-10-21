@@ -85,23 +85,24 @@
 }
 
 /* Color específico del badge */
+/* Debe coincidir con getAccountTagColors() en utils/account.utils.ts */
 .badge-corriente {
-  background-color: rgba(59, 130, 246, 0.15) !important;
+  background-color: #dbeafe !important;
   color: #2563eb !important;
 }
 
 .badge-ahorro {
-  background-color: #dcfce7 !important;
-  color: #4c9767 !important;
+  background-color: #fef3c7 !important;
+  color: #d97706 !important;
 }
 
 .badge-billetera {
-  background-color: rgba(168, 85, 247, 0.15) !important;
+  background-color: #ede9fe !important;
   color: #7c3aed !important;
 }
 
 .badge-crédito {
-  background-color: rgba(239, 68, 68, 0.15) !important;
+  background-color: #fee2e2 !important;
   color: #c46262 !important;
 }
 

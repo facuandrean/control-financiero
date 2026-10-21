@@ -48,18 +48,15 @@ export const DebtCard = ({
       }}
     >
       <div className="debt-card-header">
-        <div className="debt-card-title-group">
-          <h3 className="debt-card-entity" title={debt.entity?.name || 'Sin entidad'}>
-            {debt.entity?.name || 'Entidad no especificada'}
-          </h3>
+        <h3 className="debt-card-entity" title={debt.entity?.name || 'Sin entidad'}>
+          {debt.entity?.name || 'Entidad no especificada'}:
           <span
-            className={`debt-type-pill ${
-              debt.type === 'Receivable' ? 'pill-receivable' : 'pill-payable'
-            }`}
+            className={`debt-type-pill ${debt.type === 'Receivable' ? 'pill-receivable' : 'pill-payable'
+              }`}
           >
-            {debt.type === 'Receivable' ? 'Me deben' : 'Debo'}
+            {debt.type === 'Receivable' ? 'Me debe' : 'Yo le debo'}
           </span>
-        </div>
+        </h3>
         <div className="debt-card-badges">{getStatusBadge()}</div>
       </div>
 
@@ -70,13 +67,12 @@ export const DebtCard = ({
             {isSettled ? 'Cuenta Saldada' : 'Saldo Pendiente'}
           </span>
           <span
-            className={`debt-card-balance-value ${
-              isSettled
-                ? 'value-settled'
-                : debt.type === 'Payable'
+            className={`debt-card-balance-value ${isSettled
+              ? 'value-settled'
+              : debt.type === 'Payable'
                 ? 'value-payable'
                 : 'value-receivable'
-            }`}
+              }`}
           >
             {formatCurrency(Math.max(0, balance))}
           </span>

@@ -77,7 +77,7 @@ exports.dashboardService = {
             .filter((acc) => acc.status === "Active" || (acc.amount !== null && acc.amount !== 0))
             .reduce((sum, acc) => {
             if (isCreditCard(acc.type, acc.tag)) {
-                return sum - (acc.amount || 0);
+                return sum - Math.max(0, acc.amount || 0);
             }
             return sum + (acc.amount || 0);
         }, 0);
@@ -90,9 +90,11 @@ exports.dashboardService = {
             .filter((debt) => debt.type === "Receivable" && debt.status !== "Settled")
             .reduce((sum, debt) => sum + (debt.remainingAmount || 0), 0);
         const netWorth = totalAccountsBalance - totalPendingPayableDebts + totalPendingReceivableDebts;
-        // 5. Top Categories (3 o 4 categorías en las que más se gastó en el mes)
-        const sortedCategories = Object.values(expenseByCategory).sort((a, b) => b.totalAmount - a.totalAmount);
-        const topCategories = sortedCategories.slice(0, 4).map((cat) => ({
+        // 5. Categorías con gastos en el mes (todas las que tengan totalAmount > 0, ordenadas de mayor a menor)
+        const sortedCategories = Object.values(expenseByCategory)
+            .filter((cat) => cat.totalAmount > 0)
+            .sort((a, b) => b.totalAmount - a.totalAmount);
+        const topCategories = sortedCategories.map((cat) => ({
             ...cat,
             percentage: monthlyExpense > 0
                 ? Math.round((cat.totalAmount / monthlyExpense) * 100)
@@ -139,7 +141,7 @@ exports.dashboardService = {
             categoryName: tx.categoryName || null,
             entityName: tx.entityName || null,
         }));
-        // 7. Cuotas pendientes del mes
+        // 7. Cuotas pendientes del mes con info de tarjeta asociada
         const pendingInstallmentsRaw = await transactions_service_1.transactionService.getPendingInstallments(userID, currentMonth, currentYear);
         const pendingInstallments = pendingInstallmentsRaw.map((tx) => ({
             id: tx.id,
@@ -147,6 +149,10 @@ exports.dashboardService = {
             amount: tx.amount,
             date: tx.date,
             cardName: tx.account?.name || "Tarjeta de Crédito",
+            bankName: tx.account?.bank || "",
+            closingDay: tx.account?.closingDay || null,
+            dueDate: tx.account?.dueDate || null,
+            totalCardDebt: tx.account?.amount || 0,
             accountID: tx.accountID,
             status: tx.status,
             installmentGroupId: tx.installmentGroupId,

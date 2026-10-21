@@ -184,7 +184,7 @@ export const EntitiesPage = ({ section }: EntitiesPageProps) => {
           labelLoading: 'Actualizando...',
           className: 'btn-submit-post',
           disabled: false,
-          onClick: () => {},
+          onClick: () => { },
         }}
       >
         {selectedEntity && (
@@ -240,9 +240,8 @@ export const EntitiesPage = ({ section }: EntitiesPageProps) => {
         {selectedEntity && (
           <>
             <p>¿Estás seguro de que querés dar de baja la entidad <strong>{selectedEntity.name}</strong>?</p>
-            <p className="text-muted mb-0 mt-1 d-flex align-items-center gap-3" style={{ fontSize: '0.9rem' }}>
-              <BsInfoCircle size={16} />
-              No podrás usarla en nuevas transacciones, pero mantendrá su historial.
+            <p className="text-muted mb-0 mt-1" style={{ fontSize: '0.9rem' }}>
+              <BsInfoCircle size={14} /> No podrás usarla en nuevas transacciones, pero mantendrá su historial.
             </p>
           </>
         )}

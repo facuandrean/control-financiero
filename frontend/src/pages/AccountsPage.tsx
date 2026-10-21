@@ -8,7 +8,7 @@ import { AccountDetails, AccountForm, AccountListItem } from '../modules/account
 import { useAuthStore } from '../store';
 import { closeModal, openModal } from '../utils/modal.utils';
 import { useAccounts } from '../modules/accounts/hooks/useAccounts';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 import "./accountsPage.css"
 
@@ -30,18 +30,18 @@ export const AccountsPage = ({ section }: AccountsPageProps) => {
   const user = useAuthStore((state) => state.user);
   const isMobile = useIsMobile();
 
-  const { 
-    accounts, 
+  const {
+    accounts,
     fetchAccounts,
-    createAccount, 
+    createAccount,
     updateAccount,
     deactivateAccount,
     reactivateAccount,
-    loading, 
-    error, 
-    clearError, 
-    success, 
-    clearSuccess 
+    loading,
+    error,
+    clearError,
+    success,
+    clearSuccess
   } = useAccounts();
 
 
@@ -49,17 +49,45 @@ export const AccountsPage = ({ section }: AccountsPageProps) => {
   const [selectedAccountID, setSelectedAccountID] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
   const [filterStatus, setFilterStatus] = useState<'Active' | 'Inactive'>('Active');
+  // Se activa solo tras dar de baja / reactivar con éxito para mover la selección
+  const [shouldReselectAccount, setShouldReselectAccount] = useState(false);
+  const hasAutoSelectedRef = useRef(false);
 
   useEffect(() => {
     fetchAccounts();
   }, [fetchAccounts]);
 
-  // Autoseleccionar la primer cuenta al cargar
+  /**
+   * Filter and search the accounts list based on the active/inactive status 
+   * and the search term entered by the user. Sorted alphabetically by name.
+   */
+  const filteredAccounts = useMemo(
+    () =>
+      accounts
+        .filter(acc => {
+          const nameMatches = (acc.name?.toLowerCase() || '').includes(searchTerm.toLowerCase());
+          const bankMatches = (acc.bank?.toLowerCase() || '').includes(searchTerm.toLowerCase());
+          const matchesSearch = nameMatches || bankMatches;
+          const matchesStatus = acc.status === filterStatus;
+          return matchesSearch && matchesStatus;
+        })
+        .sort((a, b) => (a.name || '').localeCompare(b.name || '', 'es', { sensitivity: 'base' })),
+    [accounts, searchTerm, filterStatus]
+  );
+
+  // Autoseleccionar la primer cuenta (del listado visible y ordenado) solo en la carga inicial
   useEffect(() => {
-    if (accounts.length > 0 && !selectedAccountID) {
-      setSelectedAccountID(accounts[0].id);
-    }
-  }, [accounts, selectedAccountID]);
+    if (hasAutoSelectedRef.current || filteredAccounts.length === 0) return;
+    hasAutoSelectedRef.current = true;
+    setSelectedAccountID((prev) => prev ?? filteredAccounts[0].id);
+  }, [filteredAccounts]);
+
+  // Tras confirmar una baja/reactivación, seleccionar la primer cuenta disponible del estado actual
+  useEffect(() => {
+    if (!shouldReselectAccount) return;
+    setSelectedAccountID(filteredAccounts[0]?.id ?? null);
+    setShouldReselectAccount(false);
+  }, [shouldReselectAccount, filteredAccounts]);
 
   const [isSuccessClosing, setIsSuccessClosing] = useState(false);
 
@@ -84,7 +112,7 @@ export const AccountsPage = ({ section }: AccountsPageProps) => {
   const handleSubmitAccount = async (formData: any) => {
     // Asignar el tag correspondiente según el tipo elegido
     const finalData = { ...formData, tag: getTag(formData.type) };
-    
+
     const isOk = await createAccount(finalData);
     if (isOk) {
       setIsSuccessClosing(true);
@@ -102,7 +130,7 @@ export const AccountsPage = ({ section }: AccountsPageProps) => {
   const handleUpdateAccount = async (formData: any) => {
     if (!selectedAccountID) return;
     const finalData = { ...formData, tag: getTag(formData.type) };
-    
+
     const isOk = await updateAccount(selectedAccountID, finalData);
     if (isOk) {
       setIsSuccessClosing(true);
@@ -113,38 +141,26 @@ export const AccountsPage = ({ section }: AccountsPageProps) => {
     }
   };
 
-  /**
-   * Filter and search the accounts list based on the active/inactive status 
-   * and the search term entered by the user.
-   */
-  const filteredAccounts = accounts.filter(acc => {
-    const nameMatches = (acc.name?.toLowerCase() || '').includes(searchTerm.toLowerCase());
-    const bankMatches = (acc.bank?.toLowerCase() || '').includes(searchTerm.toLowerCase());
-    const matchesSearch = nameMatches || bankMatches;
-    const matchesStatus = acc.status === filterStatus;
-    return matchesSearch && matchesStatus;
-  });
-
   const selectedAccount = accounts.find((acc) => acc.id === selectedAccountID);
 
   return (
-    <MainLayout 
+    <MainLayout
       section={section}
       username={user?.name || 'hola'}
       email={user?.email || ''}
     >
-      <BodyHeader 
-        title="Cuentas" 
+      <BodyHeader
+        title="Cuentas"
         description="Gestiona las distintas cuentas que vas a utilizar para asignar en tus transacciones."
         isMobile={isMobile}
         button={{
           label: 'Nueva cuenta',
           labelLoading: 'Agregando cuenta...',
           className: 'btn-add-account',
-          onClick: () => { 
+          onClick: () => {
             clearError();
             clearSuccess();
-            openModal({ idModal: 'account-modal' }); 
+            openModal({ idModal: 'account-modal' });
           },
           visible: true,
         }}
@@ -154,17 +170,24 @@ export const AccountsPage = ({ section }: AccountsPageProps) => {
         <div className="master-detail-container">
           <div className="master-list-container">
             <div className="master-list-controls">
-              <input 
-                type="text" 
-                placeholder="Buscar cuenta..." 
+              <input
+                type="text"
+                placeholder="Buscar cuenta..."
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
                 className="account-search-input"
               />
-              <select 
+              <select
                 className="account-filter-select"
                 value={filterStatus}
-                onChange={(e) => setFilterStatus(e.target.value as 'Active' | 'Inactive')}
+                onChange={(e) => {
+                  const nextStatus = e.target.value as 'Active' | 'Inactive';
+                  setFilterStatus(nextStatus);
+                  const nextList = accounts
+                    .filter((a) => a.status === nextStatus)
+                    .sort((a, b) => (a.name || '').localeCompare(b.name || '', 'es', { sensitivity: 'base' }));
+                  setSelectedAccountID(nextList[0]?.id ?? null);
+                }}
               >
                 <option value="Active">Activas</option>
                 <option value="Inactive">Inactivas</option>
@@ -185,8 +208,8 @@ export const AccountsPage = ({ section }: AccountsPageProps) => {
                 emptyMessage="No se encontraron cuentas."
                 keyExtractor={(acc) => acc.id!} // El ! es por si el id es opcional en la carga
                 renderItem={(acc) => (
-                  <AccountListItem 
-                    account={acc} 
+                  <AccountListItem
+                    account={acc}
                     isSelected={acc.id === selectedAccountID}
                     onClick={() => setSelectedAccountID(acc.id!)}
                   />
@@ -198,8 +221,8 @@ export const AccountsPage = ({ section }: AccountsPageProps) => {
           {/* COLUMNA DERECHA: Detalles */}
           <div className="detail-panel">
             {selectedAccount ? (
-              <AccountDetails 
-                account={selectedAccount} 
+              <AccountDetails
+                account={selectedAccount}
                 onDeactivate={() => {
                   clearError();
                   clearSuccess();
@@ -225,7 +248,7 @@ export const AccountsPage = ({ section }: AccountsPageProps) => {
 
         </div>
       </BodyContent>
-      
+
       {/* MODAL CREAR CUENTA */}
       <ModalPost
         title="Nueva Cuenta"
@@ -246,12 +269,12 @@ export const AccountsPage = ({ section }: AccountsPageProps) => {
           successMessage={success}
           clearError={clearError}
           clearSuccess={clearSuccess}
-          defaultValues={{ 
+          defaultValues={{
             bank: '',
-            name: '', 
+            name: '',
             type: '',
             amount: 0,
-            description: '', 
+            description: '',
             lastDigits: undefined,
             creditLimit: undefined,
             closingDay: undefined,
@@ -279,7 +302,7 @@ export const AccountsPage = ({ section }: AccountsPageProps) => {
           labelLoading: "Actualizando...",
           className: "btn-submit-post",
           disabled: false,
-          onClick: () => {},
+          onClick: () => { },
         }}
       >
         {selectedAccount && (
@@ -320,7 +343,6 @@ export const AccountsPage = ({ section }: AccountsPageProps) => {
         clearError={clearError}
         clearSuccess={clearSuccess}
         onHidden={() => {
-          setSelectedAccountID(null);
           clearError();
           clearSuccess();
         }}
@@ -335,6 +357,7 @@ export const AccountsPage = ({ section }: AccountsPageProps) => {
             setTimeout(() => {
               closeModal({ idModal: 'confirm-deactivate-modal' });
               setIsSuccessClosing(false);
+              setShouldReselectAccount(true);
             }, 1000);
           }
         }}
@@ -342,9 +365,8 @@ export const AccountsPage = ({ section }: AccountsPageProps) => {
         {selectedAccount && (
           <>
             <p>¿Estás seguro de que querés dar de baja la cuenta <strong>{selectedAccount.name}</strong>?</p>
-            <p className="text-muted mb-0 mt-1 d-flex align-items-center gap-3" style={{ fontSize: '0.9rem' }}>
-              <BsInfoCircle size={16} />
-              No podrás usarla en nuevas transacciones, pero mantendrá su historial.
+            <p className="text-muted mb-0 mt-1" style={{ fontSize: '0.9rem' }}>
+              <BsInfoCircle size={14} /> No podrás usarla en nuevas transacciones, pero mantendrá su historial.
             </p>
           </>
         )}
@@ -360,7 +382,6 @@ export const AccountsPage = ({ section }: AccountsPageProps) => {
         clearError={clearError}
         clearSuccess={clearSuccess}
         onHidden={() => {
-          setSelectedAccountID(null);
           clearError();
           clearSuccess();
         }}
@@ -375,6 +396,7 @@ export const AccountsPage = ({ section }: AccountsPageProps) => {
             setTimeout(() => {
               closeModal({ idModal: 'confirm-reactivate-modal' });
               setIsSuccessClosing(false);
+              setShouldReselectAccount(true);
             }, 1000);
           }
         }}

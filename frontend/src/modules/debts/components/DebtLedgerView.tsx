@@ -1,7 +1,8 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { BsArrowLeft, BsTrash, BsPencil } from 'react-icons/bs';
 import { BodyContent } from '../../../components/layout';
 import type { Debt, DebtMovement } from '../../../types/debt.types';
+import { cleanDateString } from '../../../utils/date.utils';
 import './debtLedgerView.css';
 
 interface DebtLedgerViewProps {
@@ -21,6 +22,12 @@ export const DebtLedgerView: React.FC<DebtLedgerViewProps> = ({
   onRequestDeleteMovement,
   onEditInitialAmount,
 }) => {
+  useEffect(() => {
+    window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
+    const pageContainer = document.querySelector('.page-container');
+    pageContainer?.scrollTo({ top: 0, left: 0, behavior: 'instant' });
+  }, [debt.id]);
+
   const formatCurrency = (val: number) =>
     new Intl.NumberFormat('es-AR', {
       style: 'currency',
@@ -32,7 +39,7 @@ export const DebtLedgerView: React.FC<DebtLedgerViewProps> = ({
   const formatDate = (dateString?: string | null) => {
     if (!dateString) return '-';
     try {
-      const clean = dateString.split('T')[0];
+      const clean = cleanDateString(dateString);
       const parts = clean.split('-');
       if (parts.length === 3) {
         const [year, month, day] = parts;
@@ -195,87 +202,114 @@ export const DebtLedgerView: React.FC<DebtLedgerViewProps> = ({
                 <th style={{ width: '10%' }}>Tipo</th>
                 <th style={{ width: '40%' }}>Concepto / Descripción</th>
                 <th style={{ width: '13%' }}>Cuenta</th>
-                <th style={{ width: '15%' }}>Monto</th>
-                <th style={{ width: '35px', textAlign: 'center' }}></th>
+                <th style={{ width: '17%' }}>Monto</th>
+                <th style={{ width: '5%', textAlign: 'center' }}></th>
               </tr>
             </thead>
             <tbody>
-              {sortedMovements.length === 0 ? (
-                <tr>
-                  <td colSpan={6}>
-                    <div className="ledger-empty-state">
-                      <p className="ledger-empty-title">
-                        No hay movimientos registrados en esta libreta aún
-                      </p>
-                      <p className="ledger-empty-subtitle">
-                        Utiliza los botones superiores para registrar un cargo o
-                        pago.
-                      </p>
-                    </div>
-                  </td>
-                </tr>
-              ) : (
-                sortedMovements.map((movement) => {
-                  const isCharge = movement.type === 'CHARGE';
-                  return (
-                    <tr key={movement.id}>
-                      {/* 1. Fecha */}
-                      <td>{formatDate(movement.date)}</td>
+              {sortedMovements.map((movement) => {
+                const isCharge = movement.type === 'CHARGE';
+                return (
+                  <tr key={movement.id}>
+                    {/* 1. Fecha */}
+                    <td>{formatDate(movement.date)}</td>
 
-                      {/* 2. Tipo */}
-                      <td>
-                        <span
-                          className={
-                            isCharge ? 'pill-expense' : 'pill-income'
-                          }
-                        >
-                          {isCharge ? 'Cargo' : 'Pago'}
-                        </span>
-                      </td>
+                    {/* 2. Tipo */}
+                    <td>
+                      <span
+                        className={
+                          isCharge ? 'pill-expense' : 'pill-income'
+                        }
+                      >
+                        {isCharge ? 'Cargo' : 'Pago'}
+                      </span>
+                    </td>
 
-                      {/* 3. Concepto / Descripción */}
-                      <td>
-                        <div
-                          className="ledger-concept-text"
-                          title={movement.description}
-                        >
-                          {movement.description || '-'}
-                        </div>
-                      </td>
+                    {/* 3. Concepto / Descripción */}
+                    <td>
+                      <div
+                        className="ledger-concept-text"
+                        title={movement.description}
+                      >
+                        {movement.description || '-'}
+                      </div>
+                    </td>
 
-                      {/* 4. Cuenta */}
-                      <td>
-                        <span className="ledger-account-text">
-                          {movement.accountName || '-'}
-                        </span>
-                      </td>
+                    {/* 4. Cuenta */}
+                    <td>
+                      <span className="ledger-account-text">
+                        {movement.accountName || '-'}
+                      </span>
+                    </td>
 
-                      {/* 5. Monto */}
-                      <td>
-                        <span
-                          className='fw-bold'
-                          style={{ color: isCharge ? '#c46262' : '#4c9767' }}
-                        >
-                          {isCharge ? '+' : '-'}
-                          {formatCurrency(movement.amount)}
-                        </span>
-                      </td>
+                    {/* 5. Monto */}
+                    <td style={{ paddingRight: "0" }}>
+                      <span
+                        className='fw-bold'
+                        style={{ color: isCharge ? '#c46262' : '#4c9767' }}
+                      >
+                        {formatCurrency(movement.amount)}
+                      </span>
+                    </td>
 
-                      {/* 6. Acción */}
-                      <td style={{ textAlign: 'center' }}>
-                        <button
-                          type="button"
-                          className="btn-delete-movement-action"
-                          onClick={() => onRequestDeleteMovement(movement)}
-                          title="Eliminar movimiento"
-                        >
-                          <BsTrash size={16} />
-                        </button>
-                      </td>
-                    </tr>
-                  );
-                })
-              )}
+                    {/* 6. Acción */}
+                    <td style={{ textAlign: 'center', padding: "0" }}>
+                      <button
+                        type="button"
+                        className="btn-delete-movement-action"
+                        onClick={() => onRequestDeleteMovement(movement)}
+                        title="Eliminar movimiento"
+                      >
+                        <BsTrash size={16} />
+                      </button>
+                    </td>
+                  </tr>
+                );
+              })}
+
+              {/* Fila fija: Registro inicial de la deuda */}
+              <tr>
+                {/* 1. Fecha */}
+                <td>{formatDate(debt.createdAt)}</td>
+
+                {/* 2. Tipo */}
+                <td>
+                  <span className="pill-initial">Deuda inicial</span>
+                </td>
+
+                {/* 3. Concepto / Descripción */}
+                <td>
+                  <div className="ledger-concept-text">
+                    {debt.type === 'Receivable'
+                      ? 'Creación de la cuenta a cobrar'
+                      : 'Creación de la cuenta a pagar'}
+                  </div>
+                </td>
+
+                {/* 4. Cuenta */}
+                <td>
+                  <span className="ledger-account-text">-</span>
+                </td>
+
+                {/* 5. Monto */}
+                <td style={{ paddingRight: "0" }}>
+                  <span className="fw-bold" style={{ color: '#64748b' }}>
+                    {formatCurrency(initialAmount)}
+                  </span>
+                </td>
+
+                {/* 6. Acción */}
+                <td style={{ textAlign: 'center', padding: "0" }}>
+                  <button
+                    type="button"
+                    className="btn-edit-movement-action"
+                    onClick={() => onEditInitialAmount?.(debt)}
+                    title="Editar deuda inicial"
+                  >
+                    <BsPencil size={15} />
+                  </button>
+                </td>
+              </tr>
             </tbody>
           </table>
         </div>

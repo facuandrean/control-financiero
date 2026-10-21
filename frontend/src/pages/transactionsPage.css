@@ -131,6 +131,38 @@
   padding: 3rem 0;
 }
 
+/* Desktop: todos los filtros en un único renglón (Mes · Año · Buscador · Tipos) */
+@media (min-width: 769px) {
+  .transactions-controls-box .body-content {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 1rem;
+  }
+
+  .transactions-date-selector-row {
+    flex: 1;
+    flex-wrap: nowrap;
+    min-width: 0;
+    width: auto;
+  }
+
+  .transactions-date-pickers {
+    flex-shrink: 0;
+  }
+
+  .transactions-search-input {
+    flex: 1;
+    min-width: 160px;
+  }
+
+  .transactions-type-pills {
+    width: auto;
+    flex-shrink: 0;
+    flex-wrap: nowrap;
+  }
+}
+
 @media (max-width: 768px) {
   .transactions-page-container {
     gap: 1rem;

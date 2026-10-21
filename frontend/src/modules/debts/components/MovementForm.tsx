@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { Form, Input, Select } from '../../../components/ui';
 import { useAccounts } from '../../accounts';
 import { getLocalDateString } from '../../../utils/date.utils';
+import { sortOptionsByLabel } from '../../../utils/sort.utils';
 import type { Debt, CreateMovementDTO } from '../../../types/debt.types';
 
 interface MovementFormProps {
@@ -42,12 +43,14 @@ export const MovementForm = ({
       minimumFractionDigits: 0,
     }).format(val);
 
-  const accountOptions = accounts
-    .filter((a) => a.status === 'Active')
-    .map((a) => ({
-      value: a.id,
-      label: `${a.bank} - ${a.name} (${formatCurrency(a.amount ?? 0)})`,
-    }));
+  const accountOptions = sortOptionsByLabel(
+    accounts
+      .filter((a) => a.status === 'Active')
+      .map((a) => ({
+        value: a.id,
+        label: `${a.bank} - ${a.name} (${formatCurrency(a.amount ?? 0)})`,
+      }))
+  );
 
   const today = getLocalDateString();
 

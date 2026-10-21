@@ -31,14 +31,14 @@ interface AccountFormProps {
  * @param {AccountFormProps} props - The component props.
  * @returns {JSX.Element} The rendered form component.
  */
-export const AccountForm = ({ 
-  onSubmit, 
-  loading, 
-  errorMessage, 
-  successMessage, 
-  clearError, 
-  clearSuccess, 
-  defaultValues, 
+export const AccountForm = ({
+  onSubmit,
+  loading,
+  errorMessage,
+  successMessage,
+  clearError,
+  clearSuccess,
+  defaultValues,
   modalId,
   formId,
   isEditing = false
@@ -77,17 +77,20 @@ export const AccountForm = ({
     } else {
       await onSubmit({
         ...parsedData,
-        amount: parsedData.amount !== undefined && parsedData.amount !== null && parsedData.amount !== ''
-          ? Math.round(Number(parsedData.amount))
-          : 0
+        // Las tarjetas de crédito siempre arrancan sin deuda: se construye a partir de los consumos
+        amount: isCreditCardType
+          ? 0
+          : parsedData.amount !== undefined && parsedData.amount !== null && parsedData.amount !== ''
+            ? Math.round(Number(parsedData.amount))
+            : 0
       });
     }
   };
 
   return (
-    <Form 
-      onSubmit={handleFormSubmit} 
-      loading={loading} 
+    <Form
+      onSubmit={handleFormSubmit}
+      loading={loading}
       errorMessage={errorMessage}
       successMessage={successMessage}
       clearError={clearError}
@@ -99,41 +102,17 @@ export const AccountForm = ({
       {({ control, errors }) => {
         // Watch the type field to dynamically show/hide inputs
         const type = useWatch({ control, name: "type" });
-        
+
         const typeStr = (type || "").toLowerCase();
         const isCreditCard = typeStr.includes("crédito") || typeStr.includes("credito");
         const isCash = typeStr.includes("efectivo");
-        const canEditBalance = !isCreditCard;
-        
+
         // Any account that isn't cash can optionally have last digits
-        const canHaveLastDigits = !isCash && !!type; 
+        const canHaveLastDigits = !isCash && !!type;
 
         return (
           <>
-
-            <Input 
-              formID={formId}
-              name="bank"
-              label="Banco / Entidad"
-              placeholder="Ej: Santander, Mercado Pago, Efectivo"
-              control={control}
-              rules={{ required: "El banco es obligatorio" }}
-              errors={errors}
-              type="text"
-            />
-
-            <Input 
-              formID={formId}
-              name="name"
-              label="Nombre identificatorio"
-              placeholder="Ej: Sueldo Santander, Tarjeta Visa, MP Principal"
-              control={control}
-              rules={{ required: "El nombre es obligatorio" }}
-              errors={errors}
-              type="text"
-            />
-            
-            <Select 
+            <Select
               formID={formId}
               name="type"
               label="Tipo de cuenta"
@@ -144,11 +123,33 @@ export const AccountForm = ({
               options={ACCOUNT_TYPES}
             />
 
-            {(!isEditing || canEditBalance) && (
-              <Input 
+            <Input
+              formID={formId}
+              name="bank"
+              label="Banco / Entidad"
+              placeholder="Ej: Santander, Mercado Pago, Efectivo"
+              control={control}
+              rules={{ required: "El banco es obligatorio" }}
+              errors={errors}
+              type="text"
+            />
+
+            <Input
+              formID={formId}
+              name="name"
+              label="Nombre identificatorio"
+              placeholder="Ej: Sueldo Santander, Tarjeta Visa, MP Principal"
+              control={control}
+              rules={{ required: "El nombre es obligatorio" }}
+              errors={errors}
+              type="text"
+            />
+
+            {!isCreditCard && (
+              <Input
                 formID={formId}
                 name="amount"
-                label={isEditing ? "Saldo actual" : isCreditCard ? "Monto gastado actual / Deuda inicial" : "Saldo / Monto Inicial"}
+                label={isEditing ? "Saldo actual" : "Saldo / Monto Inicial"}
                 placeholder="0"
                 control={control}
                 errors={errors}
@@ -157,7 +158,7 @@ export const AccountForm = ({
             )}
 
             {canHaveLastDigits && (
-              <Input 
+              <Input
                 formID={formId}
                 name="lastDigits"
                 label="Últimos 4 dígitos de la tarjeta (Opcional)"
@@ -165,7 +166,7 @@ export const AccountForm = ({
                 control={control}
                 errors={errors}
                 type="text"
-                rules={{ 
+                rules={{
                   maxLength: { value: 4, message: "Máximo 4 dígitos" },
                 }}
               />
@@ -173,7 +174,7 @@ export const AccountForm = ({
 
             {isCreditCard && (
               <>
-                <Input 
+                <Input
                   formID={formId}
                   name="creditLimit"
                   label="Límite de crédito asignado por el banco"
@@ -182,8 +183,8 @@ export const AccountForm = ({
                   errors={errors}
                   type="number"
                 />
-                
-                <Input 
+
+                <Input
                   formID={formId}
                   name="closingDay"
                   label="Día del mes que cierra la tarjeta"
@@ -191,14 +192,14 @@ export const AccountForm = ({
                   control={control}
                   errors={errors}
                   type="number"
-                  rules={{ 
+                  rules={{
                     min: { value: 1, message: "Día entre 1 y 31" },
                     max: { value: 31, message: "Día entre 1 y 31" },
                     valueAsNumber: true,
                   }}
                 />
 
-                <Input 
+                <Input
                   formID={formId}
                   name="dueDate"
                   label="Día del mes que vence el resumen"
@@ -206,7 +207,7 @@ export const AccountForm = ({
                   control={control}
                   errors={errors}
                   type="number"
-                  rules={{ 
+                  rules={{
                     min: { value: 1, message: "Día entre 1 y 31" },
                     max: { value: 31, message: "Día entre 1 y 31" },
                     valueAsNumber: true,

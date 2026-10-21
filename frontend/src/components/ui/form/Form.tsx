@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { useForm, type Control, type FieldErrors, type UseFormWatch } from "react-hook-form";
+import { useForm, type Control, type FieldErrors, type UseFormSetValue, type UseFormWatch } from "react-hook-form";
 
 import { Loading } from "../loading/Loading";
 import { MessageSuccess } from "../messages/MessageSuccess";
@@ -11,7 +11,7 @@ import { onModalHidden } from "../../../utils/modal.utils";
 import './form.css';
 
 interface FormProps {
-  children: (props: { control: Control<any>, errors: FieldErrors<any>, watch: UseFormWatch<any> }) => React.ReactNode;
+  children: (props: { control: Control<any>, errors: FieldErrors<any>, watch: UseFormWatch<any>, setValue: UseFormSetValue<any> }) => React.ReactNode;
   onSubmit: (data: any) => void;
   
   loading?: boolean; // Es una propiedad que viene del padre porque el padre es quien maneja el estado de carga debido a que es el que hace la peticion al backend
@@ -46,6 +46,7 @@ export const Form = ({
     formState: { errors },
     reset,
     watch,
+    setValue,
   } = useForm({ mode: "onSubmit", defaultValues });
 
   useEffect(() => {
@@ -63,7 +64,7 @@ export const Form = ({
   return (
     <>
       <form id={formId} className="form" onSubmit={handleSubmit(onSubmit)}>
-        {children({ control, errors, watch })}
+        {children({ control, errors, watch, setValue })}
       </form>
 
       {loading && (

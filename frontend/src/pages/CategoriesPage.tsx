@@ -43,11 +43,13 @@ export const CategoriesPage = ({ section }: CategoriesPageProps) => {
     fetchCategories();
   }, [fetchCategories]);
 
-  const filteredCategories = categories.filter((cat) => {
-    const matchesSearch = (cat.name?.toLowerCase() || '').includes(searchTerm.toLowerCase());
-    const matchesStatus = cat.status === filterStatus;
-    return matchesSearch && matchesStatus;
-  });
+  const filteredCategories = categories
+    .filter((cat) => {
+      const matchesSearch = (cat.name?.toLowerCase() || '').includes(searchTerm.toLowerCase());
+      const matchesStatus = cat.status === filterStatus;
+      return matchesSearch && matchesStatus;
+    })
+    .sort((a, b) => (a.name || '').localeCompare(b.name || '', 'es', { sensitivity: 'base' }));
 
   const handleCreateSubmit = async (formData: any) => {
     const isOk = await createCategory(formData);
@@ -184,7 +186,7 @@ export const CategoriesPage = ({ section }: CategoriesPageProps) => {
           labelLoading: 'Actualizando...',
           className: 'btn-submit-post',
           disabled: false,
-          onClick: () => {},
+          onClick: () => { },
         }}
       >
         {selectedCategory && (
@@ -240,9 +242,8 @@ export const CategoriesPage = ({ section }: CategoriesPageProps) => {
         {selectedCategory && (
           <>
             <p>¿Estás seguro de que querés dar de baja la categoría <strong>{selectedCategory.name}</strong>?</p>
-            <p className="text-muted mb-0 mt-1 d-flex align-items-center gap-3" style={{ fontSize: '0.9rem' }}>
-              <BsInfoCircle size={16} />
-              No podrás usarla en nuevas transacciones, pero mantendrá su historial.
+            <p className="text-muted mb-0 mt-1" style={{ fontSize: '0.9rem' }}>
+              <BsInfoCircle size={14} /> No podrás usarla en nuevas transacciones, pero mantendrá su historial.
             </p>
           </>
         )}

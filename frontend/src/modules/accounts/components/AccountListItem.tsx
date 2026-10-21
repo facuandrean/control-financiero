@@ -1,5 +1,6 @@
 import type { Account } from '../../../types/account.types';
 import { BsCash, BsBank, BsCreditCard, BsWallet2, BsPiggyBank } from "react-icons/bs";
+import { getAccountTagColors } from '../../../utils/account.utils';
 import './accountListItem.css';
 
 /**
@@ -54,28 +55,12 @@ export const AccountListItem = ({ account, isSelected, onClick }: AccountListIte
    * Uses solid light colors so dark text is readable.
    * @returns {string} The background color string.
    */
-  const getPastelColor = () => {
-    switch (account.tag) {
-      case 'efectivo': return '#d1fae5'; // green pastel (emerald-100)
-      case 'crédito': return '#fee2e2'; // red pastel (red-100)
-      case 'billetera': return '#dbeafe'; // blue pastel (blue-100)
-      case 'ahorro': return '#fef3c7'; // yellow pastel (amber-100)
-      default: return '#ede9fe'; // purple pastel (violet-100)
-    }
-  };
+  const getPastelColor = () => getAccountTagColors(account.tag).pastel;
 
   /**
    * Returns a solid pastel color for borders or icons.
    */
-  const getSolidPastelColor = () => {
-    switch (account.tag) {
-      case 'efectivo': return '#059669'; // emerald-600
-      case 'crédito': return '#d97706'; // red-600
-      case 'billetera': return '#2563eb'; // blue-600
-      case 'ahorro': return '#06d9a4ff'; // amber-600
-      default: return '#7c3aed'; // violet-600
-    }
-  };
+  const getSolidPastelColor = () => getAccountTagColors(account.tag).solid;
 
   return (
     <div

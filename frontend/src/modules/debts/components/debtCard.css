@@ -25,21 +25,15 @@
   margin-bottom: 0.85rem;
 }
 
-.debt-card-title-group {
-  display: flex;
-  flex-direction: column;
-  gap: 0.25rem;
-  overflow: hidden;
-}
-
 .debt-card-entity {
-  font-size: 1.15rem;
+  font-size: 1rem;
   font-weight: 700;
   color: #1e293b;
   margin: 0;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+  padding: 3px 8px;
 }
 
 .debt-card-badges {
@@ -56,6 +50,7 @@
   padding: 3px 8px;
   border-radius: 6px;
   text-transform: uppercase;
+  margin-left: .5rem;
 }
 
 .pill-payable {

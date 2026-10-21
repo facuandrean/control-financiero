@@ -1,15 +1,110 @@
 import { useEffect, useState } from 'react';
-import { useWatch } from 'react-hook-form';
+import {
+  useWatch,
+  type Control,
+  type FieldErrors,
+  type UseFormSetValue,
+} from 'react-hook-form';
 import { Form, Input, Select } from '../../../components/ui';
 import { useAccounts } from '../../accounts';
 import { useCategories } from '../../categories';
 import { useEntities } from '../../entities';
-import { getLocalDateString } from '../../../utils/date.utils';
+import { addMonthsToDateString, getLocalDateString } from '../../../utils/date.utils';
+import type { Account } from '../../../types/account.types';
 import type {
   CreateTransactionDTO,
   TransactionType,
 } from '../../../types/transaction.types';
 import './transactionForm.css';
+
+/**
+ * Defines in which month the first installment of a credit card purchase is billed.
+ * - `current_month`: the month of the selected date.
+ * - `next_month`: the following month (next card statement).
+ */
+type FirstInstallmentTiming = 'current_month' | 'next_month';
+
+const FIRST_INSTALLMENT_TIMING_OPTIONS: { value: FirstInstallmentTiming; label: string }[] = [
+  { value: 'current_month', label: 'Este mes (Mes de la fecha seleccionada)' },
+  { value: 'next_month', label: 'El próximo mes (Resumen siguiente)' },
+];
+
+/** Sorts select options alphabetically by label (Spanish locale, case/accent insensitive). */
+const sortOptionsByLabel = <T extends { label: string }>(options: T[]): T[] =>
+  [...options].sort((a, b) => a.label.localeCompare(b.label, 'es', { sensitivity: 'base' }));
+
+/** Extracts the day of month from a 'YYYY-MM-DD' (or ISO) date string. */
+const getDayFromDateString = (dateStr?: string): number | null => {
+  if (!dateStr) return null;
+  const parts = dateStr.split('T')[0].split('-');
+  if (parts.length !== 3) return null;
+  const day = parseInt(parts[2], 10);
+  return Number.isNaN(day) ? null : day;
+};
+
+/**
+ * Autodetects when the first installment is billed: if the purchase day is after
+ * the card's closing day, it falls into the next statement.
+ */
+const detectFirstInstallmentTiming = (
+  closingDay?: number | null,
+  dateStr?: string
+): FirstInstallmentTiming => {
+  const day = getDayFromDateString(dateStr);
+  if (closingDay && day !== null && day > closingDay) return 'next_month';
+  return 'current_month';
+};
+
+/** Returns true when the account is a credit card (supports legacy type/tag values). */
+const isCreditCardAccount = (acc?: Account): boolean =>
+  Boolean(
+    acc &&
+    (acc.type === 'Credit Card' ||
+      acc.type === 'Tarjeta de Crédito' ||
+      acc.tag === 'crédito' ||
+      acc.tag === 'T. Créd.' ||
+      acc.type?.toLowerCase().includes('crédit') ||
+      acc.type?.toLowerCase().includes('credit'))
+  );
+
+interface FirstInstallmentTimingSelectProps {
+  formId: string;
+  control: Control<any>;
+  errors: FieldErrors<any>;
+  setValue: UseFormSetValue<any>;
+  closingDay?: number | null;
+  accountID?: string;
+  selectedDate?: string;
+}
+
+/**
+ * Selector "¿Cuándo se paga la 1° cuota?". Re-runs the autodetection every time the
+ * selected card or the purchase date changes, while still letting the user override it.
+ */
+const FirstInstallmentTimingSelect = ({
+  formId,
+  control,
+  errors,
+  setValue,
+  closingDay,
+  accountID,
+  selectedDate,
+}: FirstInstallmentTimingSelectProps) => {
+  useEffect(() => {
+    setValue('firstInstallmentTiming', detectFirstInstallmentTiming(closingDay, selectedDate));
+  }, [accountID, closingDay, selectedDate, setValue]);
+
+  return (
+    <Select
+      formID={formId}
+      name="firstInstallmentTiming"
+      label="¿Cuándo se paga la 1° cuota?"
+      control={control}
+      errors={errors}
+      options={FIRST_INSTALLMENT_TIMING_OPTIONS}
+    />
+  );
+};
 
 interface TransactionFormProps {
   onSubmit: (data: CreateTransactionDTO) => Promise<void>;
@@ -67,41 +162,46 @@ export const TransactionForm = ({
 
   const isAccountCreditCard = (accId?: string) => {
     const acc = accounts.find((a) => a.id === accId);
-    return Boolean(
-      acc &&
-      (acc.type === 'Credit Card' ||
-        acc.type === 'Tarjeta de Crédito' ||
-        acc.tag === 'crédito' ||
-        acc.tag === 'T. Créd.' ||
-        acc.type?.toLowerCase().includes('crédit') ||
-        acc.type?.toLowerCase().includes('credit'))
-    );
+    return isCreditCardAccount(acc);
   };
 
-  const accountOptions = accounts
-    .filter((a) => a.status === 'Active' || a.id === defaultValues?.accountID)
-    .filter((a) => {
-      if (!creditCardMode) return true;
-      return isAccountCreditCard(a.id);
-    })
-    .map((a) => ({
-      value: a.id,
-      label: `${a.bank} - ${a.name} (${formatCurrency(a.amount ?? 0)})`,
-    }));
+  const accountOptions = sortOptionsByLabel(
+    accounts
+      .filter((a) => a.status === 'Active' || a.id === defaultValues?.accountID)
+      .filter((a) => {
+        if (!creditCardMode) return true;
+        return isAccountCreditCard(a.id);
+      })
+      .map((a) => ({
+        value: a.id,
+        label: `${a.bank} - ${a.name} (${formatCurrency(a.amount ?? 0)})`,
+      }))
+  );
 
-  const categoryOptions = categories
-    .filter((c) => c.status === 'Active' || c.id === defaultValues?.categoryID)
-    .map((c) => ({
-      value: c.id || '',
-      label: c.name,
-    }));
+  const categoryOptions = sortOptionsByLabel(
+    categories
+      .filter((c) => c.status === 'Active' || c.id === defaultValues?.categoryID)
+      .map((c) => ({
+        value: c.id || '',
+        label: c.name,
+      }))
+  );
 
-  const entityOptions = entities
-    .filter((e) => e.status === 'Active' || e.id === defaultValues?.entityID)
-    .map((e) => ({
-      value: e.id || '',
-      label: e.name,
-    }));
+  const entityOptions = sortOptionsByLabel(
+    entities
+      .filter((e) => e.status === 'Active' || e.id === defaultValues?.entityID)
+      .map((e) => ({
+        value: e.id || '',
+        label: e.name,
+      }))
+  );
+
+  /**
+   * The "first installment timing" selector is only relevant for credit card expenses
+   * paid in installments (or whenever the form is in credit card mode).
+   */
+  const shouldShowTimingSelector = (isCreditCard: boolean, installments: number) =>
+    currentType === 'Expense' && isCreditCard && (creditCardMode || installments > 1);
 
   const handleTabChange = (newType: TransactionType) => {
     if (creditCardMode) return;
@@ -112,6 +212,17 @@ export const TransactionForm = ({
 
   const handleFormSubmit = async (data: any) => {
     const isCreditCard = creditCardMode || isAccountCreditCard(data.accountID);
+    const installments =
+      currentType === 'Expense' && isCreditCard && data.installments
+        ? Number(data.installments)
+        : 1;
+
+    // Si la 1° cuota entra en el resumen siguiente, se corre la fecha 1 mes:
+    // el backend genera la Cuota 1 en esa fecha y las siguientes consecutivamente.
+    const startsNextMonth =
+      shouldShowTimingSelector(isCreditCard, installments) &&
+      data.firstInstallmentTiming === 'next_month';
+    const finalDate = startsNextMonth ? addMonthsToDateString(data.date, 1) : data.date;
 
     await onSubmit({
       type: currentType,
@@ -120,12 +231,9 @@ export const TransactionForm = ({
       toAccountID: currentType === 'Transfer' ? data.toAccountID : null,
       categoryID: currentType === 'Transfer' ? null : data.categoryID || null,
       entityID: currentType === 'Transfer' ? null : data.entityID || null,
-      date: data.date,
+      date: finalDate,
       description: data.description,
-      installments:
-        currentType === 'Expense' && isCreditCard && data.installments
-          ? Number(data.installments)
-          : 1,
+      installments,
     });
   };
 
@@ -191,11 +299,18 @@ export const TransactionForm = ({
           installments: defaultValues?.installments || 1,
           date: defaultValues?.date ? defaultValues.date.split('T')[0] : today,
           description: defaultValues?.description || '',
+          firstInstallmentTiming: 'current_month' as FirstInstallmentTiming,
         }}
       >
-        {({ control, errors }) => {
+        {({ control, errors, setValue }) => {
           const selectedAccountID = useWatch({ control, name: 'accountID' });
+          const selectedDate = useWatch({ control, name: 'date' });
+          const selectedInstallments = Number(useWatch({ control, name: 'installments' })) || 1;
+          const selectedAccount = accounts.find((a) => a.id === selectedAccountID);
           const isCreditCard = isAccountCreditCard(selectedAccountID);
+          const isCardExpense = currentType === 'Expense' && isCreditCard;
+          const closingDay = selectedAccount?.closingDay ?? null;
+          const dueDay = selectedAccount?.dueDate ?? null;
 
           return (
             <>
@@ -210,6 +325,20 @@ export const TransactionForm = ({
                 errors={errors}
                 options={accountOptions}
               />
+
+              {/* Info de ciclo de la tarjeta (cierre / vencimiento) */}
+              {isCardExpense && (closingDay || dueDay) && (
+                <div className="transaction-card-cycle-info">
+                  <span>
+                    {[
+                      closingDay ? `Cierre de tarjeta: día ${closingDay} del mes actual` : null,
+                      dueDay ? `Vencimiento: día ${dueDay} del mes siguiente` : null,
+                    ]
+                      .filter(Boolean)
+                      .join(' • ')}
+                  </span>
+                </div>
+              )}
 
               {/* Cuenta Destino (solo para Transferencias) */}
               {currentType === 'Transfer' && (
@@ -267,6 +396,19 @@ export const TransactionForm = ({
                 rules={{ required: 'La fecha es obligatoria' }}
                 errors={errors}
               />
+
+              {/* Mes de la 1° cuota (solo compras con tarjeta en cuotas / modo tarjeta) */}
+              {shouldShowTimingSelector(isCreditCard, selectedInstallments) && (
+                <FirstInstallmentTimingSelect
+                  formId={formId}
+                  control={control}
+                  errors={errors}
+                  setValue={setValue}
+                  closingDay={closingDay}
+                  accountID={selectedAccountID}
+                  selectedDate={selectedDate}
+                />
+              )}
 
               {/* Categoría (solo para Ingresos y Egresos) */}
               {currentType !== 'Transfer' && (

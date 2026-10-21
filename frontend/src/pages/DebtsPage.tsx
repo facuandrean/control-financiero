@@ -194,9 +194,6 @@ export const DebtsPage = ({ section }: DebtsPageProps) => {
       setTimeout(() => {
         closeModal({ idModal: 'debt-delete-modal' });
         setIsSuccessClosing(false);
-        if (selectedDebtForLedger?.id === selectedDebt.id) {
-          setSelectedDebtForLedger(null);
-        }
       }, 1000);
     }
   };
@@ -391,7 +388,7 @@ export const DebtsPage = ({ section }: DebtsPageProps) => {
               ? 'btn-timeline-action btn-timeline-charge'
               : 'btn-timeline-action btn-timeline-payment',
           disabled: false,
-          onClick: () => {},
+          onClick: () => { },
         }}
       >
         {activeDebtForMovement && (
@@ -455,6 +452,9 @@ export const DebtsPage = ({ section }: DebtsPageProps) => {
         successMessage={success || undefined}
         clearError={clearError}
         onHidden={() => {
+          if (selectedDebtForLedger?.id === selectedDebt?.id) {
+            setSelectedDebtForLedger(null);
+          }
           setSelectedDebt(null);
           clearError();
           clearSuccess();
@@ -471,11 +471,10 @@ export const DebtsPage = ({ section }: DebtsPageProps) => {
               <strong>{selectedDebt.entity?.name || 'la entidad'}</strong>?
             </p>
             <p
-              className="text-muted mb-0 mt-1 d-flex align-items-center gap-3"
+              className="text-muted mb-0 mt-1"
               style={{ fontSize: '0.9rem' }}
             >
-              <BsInfoCircle size={16} />
-              Esta acción eliminará la cuenta y toda su línea de tiempo de movimientos, revirtiendo las transacciones bancarias asociadas.
+              <BsInfoCircle size={14} /> Esta acción eliminará la cuenta y toda su línea de tiempo de movimientos, revirtiendo las transacciones bancarias asociadas.
             </p>
           </>
         )}
@@ -495,7 +494,7 @@ export const DebtsPage = ({ section }: DebtsPageProps) => {
           labelLoading: 'Guardando...',
           className: 'btn-submit-post',
           disabled: false,
-          onClick: () => {},
+          onClick: () => { },
         }}
       >
         {editingInitialDebt && (

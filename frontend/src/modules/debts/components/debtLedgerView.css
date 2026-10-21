@@ -5,16 +5,34 @@
   flex-direction: column;
   gap: 1.5rem;
   width: 100%;
+  margin-bottom: 2.5rem;
 }
 
-/* Header & Navigation */
+/* Header & Navigation (mismo contenedor y márgenes que .body-header) */
 .debt-ledger-header {
+  width: 100%;
+  max-width: 1800px;
+  margin-left: auto;
+  margin-right: auto;
+  box-sizing: border-box;
+
   display: flex;
   justify-content: space-between;
   align-items: flex-end;
   gap: 1.5rem;
   flex-wrap: wrap;
   padding-bottom: 0.5rem;
+}
+
+/* Desktop: igual que .body-header (padding lateral de 2.5rem) */
+@media (width > 1024px) {
+  .debt-ledger-header {
+    padding-left: 2.5rem;
+    padding-right: 2.5rem;
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-end;
+  }
 }
 
 .debt-ledger-header-info {
@@ -111,6 +129,21 @@
 
   .debt-ledger-summary-grid {
     grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 360px) {
+  .debt-ledger-header-actions {
+    flex-direction: column;
+    width: 100%;
+    gap: 0.5rem;
+  }
+
+  .debt-ledger-header-actions .btn-ledger-action {
+    width: 100%;
+    justify-content: center;
+    padding: 0.5rem 0.75rem;
+    font-size: 0.875rem;
   }
 }
 
@@ -213,11 +246,22 @@
   letter-spacing: 0.02em;
 }
 
-.debt-type-pill {
-  font-size: .9rem;
-  font-weight: 600;
+.pill-initial {
+  background-color: #f1f5f9;
+  color: #475569;
   padding: 4px 10px;
   border-radius: 20px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  display: inline-block;
+  white-space: nowrap;
+}
+
+.debt-type-pill {
+  font-size: .85rem;
+  font-weight: 600;
+  padding: 3px 8px;
+  border-radius: 6px;
   display: inline-block;
 }
 
@@ -298,6 +342,11 @@
 .ledger-account-text {
   color: #64748b;
   font-size: 0.875rem;
+  white-space: nowrap !important;
+  overflow: hidden !important;
+  text-overflow: ellipsis !important;
+  max-width: 100%;
+  display: block;
 }
 
 .btn-delete-movement-action {
@@ -316,6 +365,24 @@
 .btn-delete-movement-action:hover {
   color: #c46262;
   background-color: #fee2e2;
+}
+
+.btn-edit-movement-action {
+  background: none;
+  border: none;
+  color: #94a3b8;
+  cursor: pointer;
+  padding: 6px 10px;
+  border-radius: 6px;
+  transition: all 0.2s ease;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.btn-edit-movement-action:hover {
+  color: #3b82f6;
+  background-color: #eff6ff;
 }
 
 .ledger-empty-state {

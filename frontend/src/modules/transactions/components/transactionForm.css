@@ -53,3 +53,18 @@
   margin-bottom: 0.85rem;
   padding-left: 0.25rem;
 }
+
+.transaction-card-cycle-info {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-top: -0.5rem;
+  margin-bottom: 1rem;
+  padding: 0.5rem 0.75rem;
+  border-radius: 0.5rem;
+  background-color: #f1f5f9;
+  border: 1px solid #e2e8f0;
+  color: #475569;
+  font-size: 0.825rem;
+  font-weight: 500;
+}

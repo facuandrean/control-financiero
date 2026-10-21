@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   BsArrowDownLeft,
@@ -35,6 +35,7 @@ import {
 import { DebtForm, useDebts } from '../modules/debts';
 import type { CreateTransactionDTO } from '../types/transaction.types';
 import type { PendingInstallmentItem } from '../types/dashboard.types';
+import { cleanDateString } from '../utils/date.utils';
 
 import './dashboardPage.css';
 
@@ -126,10 +127,10 @@ export const DashboardPage = ({ section }: DashboardPageProps) => {
 
   const formatDate = (dateStr: string) => {
     if (!dateStr) return '';
-    const parts = dateStr.split('T')[0].split('-');
+    const parts = cleanDateString(dateStr).split('-');
     if (parts.length === 3) {
       const [year, month, day] = parts;
-      return `${day}/${month}/${year}`;
+      return `${day.padStart(2, '0')}/${month.padStart(2, '0')}/${year}`;
     }
     return dateStr;
   };
@@ -296,6 +297,46 @@ export const DashboardPage = ({ section }: DashboardPageProps) => {
 
   const monthlyBalance = summary?.monthlyBalance ?? 0;
 
+  // Agrupar cuotas por tarjeta (accountID)
+  const groupedInstallmentsByCard = useMemo(() => {
+    if (!summary?.pendingInstallments || summary.pendingInstallments.length === 0) return [];
+
+    const groupsMap = new Map<
+      string,
+      {
+        accountID: string;
+        cardName: string;
+        bankName: string;
+        closingDay: number | null;
+        dueDate: number | null;
+        totalCardDebt: number;
+        totalMonthAmount: number;
+        installments: PendingInstallmentItem[];
+      }
+    >();
+
+    for (const inst of summary.pendingInstallments) {
+      const key = inst.accountID || 'unknown';
+      if (!groupsMap.has(key)) {
+        groupsMap.set(key, {
+          accountID: inst.accountID,
+          cardName: inst.cardName,
+          bankName: inst.bankName || '',
+          closingDay: inst.closingDay ?? null,
+          dueDate: inst.dueDate ?? null,
+          totalCardDebt: inst.totalCardDebt ?? 0,
+          totalMonthAmount: 0,
+          installments: [],
+        });
+      }
+      const group = groupsMap.get(key)!;
+      group.totalMonthAmount += inst.amount;
+      group.installments.push(inst);
+    }
+
+    return Array.from(groupsMap.values());
+  }, [summary?.pendingInstallments]);
+
   return (
     <MainLayout
       section={section}
@@ -317,8 +358,8 @@ export const DashboardPage = ({ section }: DashboardPageProps) => {
 
       <div className="dashboard-page-container">
 
-        {/* SECCIÓN CONDICIONAL: CUOTAS PENDIENTES ESTE MES */}
-        {summary?.pendingInstallments && summary.pendingInstallments.length > 0 && (
+        {/* SECCIÓN CONDICIONAL: CUOTAS PENDIENTES ESTE MES AGRUPADAS POR TARJETA */}
+        {groupedInstallmentsByCard.length > 0 && (
           <div className="dashboard-pending-installments-section">
             <div className="dashboard-pending-header">
               <div className="dashboard-pending-title-wrapper">
@@ -327,54 +368,93 @@ export const DashboardPage = ({ section }: DashboardPageProps) => {
                 </div>
               </div>
               <span className="dashboard-pending-count-badge">
-                {summary.pendingInstallments.length}{' '}
-                {summary.pendingInstallments.length === 1 ? 'cuota' : 'cuotas'}
+                {summary?.pendingInstallments?.length ?? 0}{' '}
+                {(summary?.pendingInstallments?.length ?? 0) === 1 ? 'cuota' : 'cuotas'}
               </span>
             </div>
 
-            <div className="dashboard-pending-grid">
-              {summary.pendingInstallments.map((inst) => (
-                <div key={inst.id} className="pending-installment-card">
-                  <div className="pending-installment-main">
-                    <div className="pending-installment-icon-box">
-                      <BsCreditCard />
-                    </div>
-                    <div className="pending-installment-details">
-                      <h4
-                        className="pending-installment-desc"
-                        title={inst.description}
-                      >
-                        {inst.description}
-                      </h4>
-                      <div className="pending-installment-meta">
-                        <span className="pending-installment-card-name">
-                          {inst.cardName}
-                        </span>
-                        <span className="pending-installment-separator">•</span>
-                        <span className="pending-installment-date">
-                          Vence: {formatDate(inst.date)}
-                        </span>
+            <div className="dashboard-pending-cards-container">
+              {groupedInstallmentsByCard.map((cardGroup) => (
+                <div key={cardGroup.accountID} className="dashboard-card-installments-group">
+                  <div className="dashboard-card-installments-header">
+                    <div className="dashboard-card-info-main">
+                      <div className="dashboard-card-title-line">
+                        <BsCreditCard className="dashboard-card-header-icon" />
+                        <h3 className="dashboard-card-name">
+                          {cardGroup.bankName
+                            ? `${cardGroup.bankName} - ${cardGroup.cardName}`
+                            : cardGroup.cardName}
+                        </h3>
                       </div>
+                      {(cardGroup.closingDay || cardGroup.dueDate) && (
+                        <div className="dashboard-card-cycle-dates">
+                          {[
+                            cardGroup.closingDay ? `Cierra el día ${cardGroup.closingDay}` : null,
+                            cardGroup.dueDate ? `Vence el día ${cardGroup.dueDate}` : null,
+                          ]
+                            .filter(Boolean)
+                            .join(' • ')}
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="dashboard-card-summary-total">
+                      <span className="dashboard-card-summary-label">
+                        Total del mes ({cardGroup.installments.length}{' '}
+                        {cardGroup.installments.length === 1 ? 'cuota' : 'cuotas'}):
+                      </span>
+                      <strong className="dashboard-card-summary-amount">
+                        {formatCurrency(cardGroup.totalMonthAmount)}
+                      </strong>
                     </div>
                   </div>
 
-                  <div className="pending-installment-right">
-                    <div className="pending-installment-amount-box">
-                      <span className="pending-installment-amount-label">
-                        Monto cuota
-                      </span>
-                      <span className="pending-installment-amount">
-                        {formatCurrency(inst.amount)}
-                      </span>
-                    </div>
+                  <div className="dashboard-pending-grid">
+                    {cardGroup.installments.map((inst) => (
+                      <div key={inst.id} className="pending-installment-card">
+                        <div className="pending-installment-main">
+                          <div className="pending-installment-icon-box">
+                            <BsCreditCard />
+                          </div>
+                          <div className="pending-installment-details">
+                            <h4
+                              className="pending-installment-desc"
+                              title={inst.description}
+                            >
+                              {inst.description}
+                            </h4>
+                            <div className="pending-installment-meta">
+                              <span className="pending-installment-card-name">
+                                {inst.cardName}
+                              </span>
+                              <span className="pending-installment-separator">•</span>
+                              <span className="pending-installment-date">
+                                Vence: {formatDate(inst.date)}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
 
-                    <button
-                      type="button"
-                      className="btn-pay-installment"
-                      onClick={() => handleOpenPayModal(inst)}
-                    >
-                      Pagar cuota
-                    </button>
+                        <div className="pending-installment-right">
+                          <div className="pending-installment-amount-box">
+                            <span className="pending-installment-amount-label">
+                              Monto cuota
+                            </span>
+                            <span className="pending-installment-amount">
+                              {formatCurrency(inst.amount)}
+                            </span>
+                          </div>
+
+                          <button
+                            type="button"
+                            className="btn-pay-installment"
+                            onClick={() => handleOpenPayModal(inst)}
+                          >
+                            Pagar cuota
+                          </button>
+                        </div>
+                      </div>
+                    ))}
                   </div>
                 </div>
               ))}
@@ -584,7 +664,7 @@ export const DashboardPage = ({ section }: DashboardPageProps) => {
                 Gastos por Categoría
               </h2>
               <span className="text-muted" style={{ fontSize: '0.8rem' }}>
-                Top del período
+                Total del período
               </span>
             </div>
 
@@ -952,6 +1032,9 @@ export const DashboardPage = ({ section }: DashboardPageProps) => {
                     (acc) =>
                       acc.status === 'Active' &&
                       acc.id !== selectedInstallmentToPay.accountID
+                  )
+                  .sort((a, b) =>
+                    (a.name || '').localeCompare(b.name || '', 'es', { sensitivity: 'base' })
                   )
                   .map((acc) => (
                     <option key={acc.id} value={acc.id}>
