@@ -27,6 +27,54 @@ const isCreditCard = (accountType, accountTag) => {
     const lower = accountType.toLowerCase();
     return lower.includes("crédito") || lower.includes("credito") || lower.includes("credit");
 };
+const revertDebtLinkedTransaction = async (tx, txRecord) => {
+    // If a credit-card expense linked to this debt movement was already paid,
+    // refund the paying account (if still present) and do NOT double-subtract from the card.
+    if (txRecord.status === "paid") {
+        if (txRecord.payingAccountID) {
+            const payingAccount = await tx
+                .select()
+                .from(accounts_schema_1.accounts)
+                .where((0, drizzle_orm_1.eq)(accounts_schema_1.accounts.id, txRecord.payingAccountID))
+                .get();
+            if (payingAccount) {
+                const isPayingCC = isCreditCard(payingAccount.type, payingAccount.tag);
+                const restoredPayingBalance = isPayingCC
+                    ? (payingAccount.amount ?? 0) - txRecord.amount
+                    : (payingAccount.amount ?? 0) + txRecord.amount;
+                await tx
+                    .update(accounts_schema_1.accounts)
+                    .set({
+                    amount: restoredPayingBalance,
+                    updatedAt: (0, drizzle_orm_1.sql) `datetime('now', '-3 hours')`,
+                })
+                    .where((0, drizzle_orm_1.eq)(accounts_schema_1.accounts.id, payingAccount.id));
+            }
+        }
+    }
+    else {
+        const acc = await tx
+            .select()
+            .from(accounts_schema_1.accounts)
+            .where((0, drizzle_orm_1.eq)(accounts_schema_1.accounts.id, txRecord.accountID))
+            .get();
+        if (acc) {
+            const isCard = isCreditCard(acc.type, acc.tag);
+            const restoredBalance = isCard
+                ? txRecord.type === "Expense"
+                    ? (acc.amount ?? 0) - txRecord.amount
+                    : (acc.amount ?? 0) + txRecord.amount
+                : txRecord.type === "Expense"
+                    ? (acc.amount ?? 0) + txRecord.amount
+                    : (acc.amount ?? 0) - txRecord.amount;
+            await tx
+                .update(accounts_schema_1.accounts)
+                .set({ amount: restoredBalance, updatedAt: (0, drizzle_orm_1.sql) `datetime('now', '-3 hours')` })
+                .where((0, drizzle_orm_1.eq)(accounts_schema_1.accounts.id, acc.id));
+        }
+    }
+    await tx.delete(transactions_schema_1.transactions).where((0, drizzle_orm_1.eq)(transactions_schema_1.transactions.id, txRecord.id));
+};
 exports.debtService = {
     createDebt: async (data) => {
         // 1. Verificar que la entidad pertenezca al usuario y esté activa
@@ -274,6 +322,8 @@ exports.debtService = {
                 }
                 transactionID = crypto_1.default.randomUUID();
                 const txDescription = `${data.type === "PAYMENT" ? "Pago de deuda" : "Cargo de deuda"}: ${data.description}`;
+                const isCard = isCreditCard(account.type, account.tag);
+                const txStatus = isCard && transactionType === "Expense" ? "pending" : "completed";
                 // Insertar en Transactions
                 await tx.insert(transactions_schema_1.transactions).values({
                     id: transactionID,
@@ -286,11 +336,11 @@ exports.debtService = {
                     entityID: debt.entityID,
                     date: data.date,
                     description: txDescription,
+                    status: txStatus,
                     createdAt: (0, drizzle_orm_1.sql) `datetime('now', '-3 hours')`,
                     updatedAt: (0, drizzle_orm_1.sql) `datetime('now', '-3 hours')`,
                 });
                 // Actualizar saldo de la cuenta
-                const isCard = isCreditCard(account.type, account.tag);
                 const newBalance = isCard
                     ? transactionType === "Expense"
                         ? (account.amount ?? 0) + data.amount
@@ -371,28 +421,7 @@ exports.debtService = {
                     .where((0, drizzle_orm_1.eq)(transactions_schema_1.transactions.id, movement.transactionID))
                     .get();
                 if (txRecord) {
-                    const acc = await tx
-                        .select()
-                        .from(accounts_schema_1.accounts)
-                        .where((0, drizzle_orm_1.eq)(accounts_schema_1.accounts.id, txRecord.accountID))
-                        .get();
-                    if (acc) {
-                        const isCard = isCreditCard(acc.type, acc.tag);
-                        const restoredBalance = isCard
-                            ? txRecord.type === "Expense"
-                                ? (acc.amount ?? 0) - txRecord.amount
-                                : (acc.amount ?? 0) + txRecord.amount
-                            : txRecord.type === "Expense"
-                                ? (acc.amount ?? 0) + txRecord.amount
-                                : (acc.amount ?? 0) - txRecord.amount;
-                        await tx
-                            .update(accounts_schema_1.accounts)
-                            .set({ amount: restoredBalance, updatedAt: (0, drizzle_orm_1.sql) `datetime('now', '-3 hours')` })
-                            .where((0, drizzle_orm_1.eq)(accounts_schema_1.accounts.id, acc.id));
-                    }
-                    await tx
-                        .delete(transactions_schema_1.transactions)
-                        .where((0, drizzle_orm_1.eq)(transactions_schema_1.transactions.id, txRecord.id));
+                    await revertDebtLinkedTransaction(tx, txRecord);
                 }
             }
             // 2. Elimina el registro de DebtMovements
@@ -451,28 +480,7 @@ exports.debtService = {
                         .where((0, drizzle_orm_1.eq)(transactions_schema_1.transactions.id, m.transactionID))
                         .get();
                     if (txRecord) {
-                        const acc = await tx
-                            .select()
-                            .from(accounts_schema_1.accounts)
-                            .where((0, drizzle_orm_1.eq)(accounts_schema_1.accounts.id, txRecord.accountID))
-                            .get();
-                        if (acc) {
-                            const isCard = isCreditCard(acc.type, acc.tag);
-                            const restoredBalance = isCard
-                                ? txRecord.type === "Expense"
-                                    ? (acc.amount ?? 0) - txRecord.amount
-                                    : (acc.amount ?? 0) + txRecord.amount
-                                : txRecord.type === "Expense"
-                                    ? (acc.amount ?? 0) + txRecord.amount
-                                    : (acc.amount ?? 0) - txRecord.amount;
-                            await tx
-                                .update(accounts_schema_1.accounts)
-                                .set({ amount: restoredBalance, updatedAt: (0, drizzle_orm_1.sql) `datetime('now', '-3 hours')` })
-                                .where((0, drizzle_orm_1.eq)(accounts_schema_1.accounts.id, acc.id));
-                        }
-                        await tx
-                            .delete(transactions_schema_1.transactions)
-                            .where((0, drizzle_orm_1.eq)(transactions_schema_1.transactions.id, txRecord.id));
+                        await revertDebtLinkedTransaction(tx, txRecord);
                     }
                 }
             }

@@ -13,5 +13,6 @@ router.get("/:id", transactions_controller_1.transactionController.getTransactio
 router.post("/", (0, validate_middleware_1.validate)(transactions_validators_1.createTransactionSchema), transactions_controller_1.transactionController.createTransaction);
 router.post("/:id/pay", (0, validate_middleware_1.validate)(transactions_validators_1.payInstallmentSchema), transactions_controller_1.transactionController.payInstallment);
 router.post("/:id/unpay", transactions_controller_1.transactionController.unpayInstallment);
+router.patch("/:id/category", (0, validate_middleware_1.validate)(transactions_validators_1.updateTransactionCategorySchema), transactions_controller_1.transactionController.updateTransactionCategory);
 router.delete("/:id", transactions_controller_1.transactionController.deleteTransaction);
 exports.default = router;

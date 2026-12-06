@@ -11,7 +11,12 @@ const drizzle_orm_1 = require("drizzle-orm");
 const crypto_1 = __importDefault(require("crypto"));
 exports.accountService = {
     getAllAccounts: async (userID) => {
-        const allAccounts = await db_1.db.select().from(accounts_schema_1.accounts).where((0, drizzle_orm_1.eq)(accounts_schema_1.accounts.userID, userID)).all();
+        const allAccounts = await db_1.db
+            .select()
+            .from(accounts_schema_1.accounts)
+            .where((0, drizzle_orm_1.eq)(accounts_schema_1.accounts.userID, userID))
+            .orderBy((0, drizzle_orm_1.asc)(accounts_schema_1.accounts.name))
+            .all();
         if (!allAccounts) {
             throw new AppError_1.AppError("No se encontraron cuentas", 404, "ACCOUNTS_NOT_FOUND");
         }
@@ -25,8 +30,18 @@ exports.accountService = {
         return account;
     },
     createAccount: async (data) => {
+        const typeStr = (data.type || "").toLowerCase();
+        const tagStr = (data.tag || "").toLowerCase();
+        const isCreditCard = typeStr.includes("crédito") ||
+            typeStr.includes("credito") ||
+            typeStr.includes("credit") ||
+            tagStr.includes("crédito") ||
+            tagStr.includes("credito") ||
+            tagStr.includes("credit");
+        const finalAmount = isCreditCard ? 0 : (data.amount ?? 0);
         const newAccount = await db_1.db.insert(accounts_schema_1.accounts).values({
             ...data,
+            amount: finalAmount,
             userID: data.userID,
             id: crypto_1.default.randomUUID(),
             status: "Active",

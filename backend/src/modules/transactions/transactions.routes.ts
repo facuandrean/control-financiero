@@ -4,6 +4,7 @@ import { validate } from "../../core/middlewares/validate.middleware";
 import {
   createTransactionSchema,
   payInstallmentSchema,
+  updateTransactionCategorySchema,
 } from "./transactions.validators";
 import { transactionController } from "./transactions.controller";
 
@@ -17,6 +18,7 @@ router.get("/:id", transactionController.getTransactionById);
 router.post("/", validate(createTransactionSchema), transactionController.createTransaction);
 router.post("/:id/pay", validate(payInstallmentSchema), transactionController.payInstallment);
 router.post("/:id/unpay", transactionController.unpayInstallment);
+router.patch("/:id/category", validate(updateTransactionCategorySchema), transactionController.updateTransactionCategory);
 router.delete("/:id", transactionController.deleteTransaction);
 
 export default router;

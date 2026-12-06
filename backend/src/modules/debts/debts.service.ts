@@ -33,6 +33,62 @@ const isCreditCard = (accountType?: string | null, accountTag?: string | null): 
   return lower.includes("crédito") || lower.includes("credito") || lower.includes("credit");
 };
 
+const revertDebtLinkedTransaction = async (
+  tx: Parameters<Parameters<typeof db.transaction>[0]>[0],
+  txRecord: typeof transactions.$inferSelect
+): Promise<void> => {
+  // If a credit-card expense linked to this debt movement was already paid,
+  // refund the paying account (if still present) and do NOT double-subtract from the card.
+  if (txRecord.status === "paid") {
+    if (txRecord.payingAccountID) {
+      const payingAccount = await tx
+        .select()
+        .from(accounts)
+        .where(eq(accounts.id, txRecord.payingAccountID))
+        .get();
+
+      if (payingAccount) {
+        const isPayingCC = isCreditCard(payingAccount.type, payingAccount.tag);
+        const restoredPayingBalance = isPayingCC
+          ? (payingAccount.amount ?? 0) - txRecord.amount
+          : (payingAccount.amount ?? 0) + txRecord.amount;
+
+        await tx
+          .update(accounts)
+          .set({
+            amount: restoredPayingBalance,
+            updatedAt: sql`datetime('now', '-3 hours')`,
+          })
+          .where(eq(accounts.id, payingAccount.id));
+      }
+    }
+  } else {
+    const acc = await tx
+      .select()
+      .from(accounts)
+      .where(eq(accounts.id, txRecord.accountID))
+      .get();
+
+    if (acc) {
+      const isCard = isCreditCard(acc.type, acc.tag);
+      const restoredBalance = isCard
+        ? txRecord.type === "Expense"
+          ? (acc.amount ?? 0) - txRecord.amount
+          : (acc.amount ?? 0) + txRecord.amount
+        : txRecord.type === "Expense"
+          ? (acc.amount ?? 0) + txRecord.amount
+          : (acc.amount ?? 0) - txRecord.amount;
+
+      await tx
+        .update(accounts)
+        .set({ amount: restoredBalance, updatedAt: sql`datetime('now', '-3 hours')` })
+        .where(eq(accounts.id, acc.id));
+    }
+  }
+
+  await tx.delete(transactions).where(eq(transactions.id, txRecord.id));
+};
+
 export const debtService = {
   createDebt: async (data: CreateDebtDTO & { userID: string }): Promise<Debt> => {
     // 1. Verificar que la entidad pertenezca al usuario y esté activa
@@ -345,6 +401,8 @@ export const debtService = {
 
         transactionID = crypto.randomUUID();
         const txDescription = `${data.type === "PAYMENT" ? "Pago de deuda" : "Cargo de deuda"}: ${data.description}`;
+        const isCard = isCreditCard(account.type, account.tag);
+        const txStatus = isCard && transactionType === "Expense" ? "pending" : "completed";
 
         // Insertar en Transactions
         await tx.insert(transactions).values({
@@ -358,12 +416,12 @@ export const debtService = {
           entityID: debt.entityID,
           date: data.date,
           description: txDescription,
+          status: txStatus,
           createdAt: sql`datetime('now', '-3 hours')`,
           updatedAt: sql`datetime('now', '-3 hours')`,
         });
 
         // Actualizar saldo de la cuenta
-        const isCard = isCreditCard(account.type, account.tag);
         const newBalance = isCard
           ? transactionType === "Expense"
             ? (account.amount ?? 0) + data.amount
@@ -465,31 +523,7 @@ export const debtService = {
           .get();
 
         if (txRecord) {
-          const acc = await tx
-            .select()
-            .from(accounts)
-            .where(eq(accounts.id, txRecord.accountID))
-            .get();
-
-          if (acc) {
-            const isCard = isCreditCard(acc.type, acc.tag);
-            const restoredBalance = isCard
-              ? txRecord.type === "Expense"
-                ? (acc.amount ?? 0) - txRecord.amount
-                : (acc.amount ?? 0) + txRecord.amount
-              : txRecord.type === "Expense"
-                ? (acc.amount ?? 0) + txRecord.amount
-                : (acc.amount ?? 0) - txRecord.amount;
-
-            await tx
-              .update(accounts)
-              .set({ amount: restoredBalance, updatedAt: sql`datetime('now', '-3 hours')` })
-              .where(eq(accounts.id, acc.id));
-          }
-
-          await tx
-            .delete(transactions)
-            .where(eq(transactions.id, txRecord.id));
+          await revertDebtLinkedTransaction(tx, txRecord);
         }
       }
 
@@ -560,31 +594,7 @@ export const debtService = {
             .get();
 
           if (txRecord) {
-            const acc = await tx
-              .select()
-              .from(accounts)
-              .where(eq(accounts.id, txRecord.accountID))
-              .get();
-
-            if (acc) {
-              const isCard = isCreditCard(acc.type, acc.tag);
-              const restoredBalance = isCard
-                ? txRecord.type === "Expense"
-                  ? (acc.amount ?? 0) - txRecord.amount
-                  : (acc.amount ?? 0) + txRecord.amount
-                : txRecord.type === "Expense"
-                  ? (acc.amount ?? 0) + txRecord.amount
-                  : (acc.amount ?? 0) - txRecord.amount;
-
-              await tx
-                .update(accounts)
-                .set({ amount: restoredBalance, updatedAt: sql`datetime('now', '-3 hours')` })
-                .where(eq(accounts.id, acc.id));
-            }
-
-            await tx
-              .delete(transactions)
-              .where(eq(transactions.id, txRecord.id));
+            await revertDebtLinkedTransaction(tx, txRecord);
           }
         }
       }

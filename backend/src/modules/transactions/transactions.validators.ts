@@ -55,3 +55,8 @@ export const updateTransactionSchema = z.object({
   description: z.string().min(1, "La descripción no puede estar vacía").max(255, "Máximo 255 caracteres").optional(),
   installments: z.number().int().min(1).max(72).optional(),
 });
+
+export const updateTransactionCategorySchema = z.object({
+  categoryID: optionalUuid,
+});
+

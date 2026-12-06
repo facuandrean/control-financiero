@@ -3,7 +3,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.updateTransactionSchema = exports.payInstallmentSchema = exports.createTransactionSchema = void 0;
+exports.updateTransactionCategorySchema = exports.updateTransactionSchema = exports.payInstallmentSchema = exports.createTransactionSchema = void 0;
 const zod_1 = __importDefault(require("zod"));
 const optionalUuid = zod_1.default
     .string()
@@ -56,4 +56,7 @@ exports.updateTransactionSchema = zod_1.default.object({
         .optional(),
     description: zod_1.default.string().min(1, "La descripción no puede estar vacía").max(255, "Máximo 255 caracteres").optional(),
     installments: zod_1.default.number().int().min(1).max(72).optional(),
+});
+exports.updateTransactionCategorySchema = zod_1.default.object({
+    categoryID: optionalUuid,
 });

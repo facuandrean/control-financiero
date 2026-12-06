@@ -4,6 +4,7 @@ import { transactionService } from "./transactions.service";
 import {
   createTransactionSchema,
   updateTransactionSchema,
+  updateTransactionCategorySchema,
 } from "./transactions.validators";
 
 export const transactionController = {
@@ -165,6 +166,33 @@ export const transactionController = {
         );
 
       return sendSuccess(res, pendingInstallments);
+    } catch (error) {
+      next(error);
+    }
+  },
+
+  updateTransactionCategory: async (
+    req: Request,
+    res: Response,
+    next: NextFunction
+  ) => {
+    try {
+      const id = req.params.id as string;
+      const userID = req.user.id;
+      const validatedData = updateTransactionCategorySchema.parse(req.body);
+
+      const updatedTransaction =
+        await transactionService.updateTransactionCategory(
+          id,
+          userID,
+          validatedData.categoryID ?? null
+        );
+
+      return sendSuccess(
+        res,
+        updatedTransaction,
+        "Categoría actualizada exitosamente"
+      );
     } catch (error) {
       next(error);
     }

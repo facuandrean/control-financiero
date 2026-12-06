@@ -229,6 +229,8 @@ exports.transactionService = {
                     date: currentDate,
                     description: currentDescription,
                     status: "pending",
+                    createdAt: (0, drizzle_orm_1.sql) `datetime('now', '-3 hours')`,
+                    updatedAt: (0, drizzle_orm_1.sql) `datetime('now', '-3 hours')`,
                 });
             }
             await db_1.db.transaction(async (tx) => {
@@ -287,6 +289,9 @@ exports.transactionService = {
                     .where((0, drizzle_orm_1.eq)(accounts_schema_1.accounts.id, destinationAccount.id));
             }
             // Insertar transacción
+            // Las compras en 1 pago con tarjeta de crédito también nacen como "pending"
+            // para aparecer en cuotas/resumen pendiente del mes de vencimiento y poder pagarse.
+            const finalStatus = isCard && data.type === "Expense" ? "pending" : data.status || "completed";
             await tx.insert(transactions_schema_1.transactions).values({
                 id: transactionId,
                 userID: data.userID,
@@ -298,7 +303,7 @@ exports.transactionService = {
                 entityID: finalEntityID,
                 date: data.date,
                 description: data.description,
-                status: data.status || "completed",
+                status: finalStatus,
                 createdAt: (0, drizzle_orm_1.sql) `datetime('now', '-3 hours')`,
                 updatedAt: (0, drizzle_orm_1.sql) `datetime('now', '-3 hours')`,
             });
@@ -492,6 +497,8 @@ exports.transactionService = {
                         entityID: targetEntityID,
                         date: addMonthsToDate(targetDate, i - 1),
                         description: `${baseDescription} (Cuota ${i}/${updateInstallmentsCount})`,
+                        createdAt: (0, drizzle_orm_1.sql) `datetime('now', '-3 hours')`,
+                        updatedAt: (0, drizzle_orm_1.sql) `datetime('now', '-3 hours')`,
                     });
                 }
                 if (extraInstallments.length > 0) {
@@ -614,11 +621,16 @@ exports.transactionService = {
                     .all();
                 // 2. Suma el monto total de todas las cuotas del grupo
                 const totalGroupAmount = groupTransactions.reduce((sum, t) => sum + t.amount, 0);
-                // 3. Itera sobre las cuotas del grupo que tengan status === 'paid' y posean payingAccountID
-                const paidInstallments = groupTransactions.filter((t) => t.status === "paid" && t.payingAccountID);
+                // 3. Itera sobre TODAS las cuotas del grupo con status === 'paid'.
+                // Contamos totalPaidAmount incluso si payingAccountID pasó a null (cuenta eliminada),
+                // para no restar dos veces la deuda en la tarjeta de crédito.
+                const paidInstallments = groupTransactions.filter((t) => t.status === "paid");
                 let totalPaidAmount = 0;
                 for (const paidInst of paidInstallments) {
                     totalPaidAmount += paidInst.amount;
+                    if (!paidInst.payingAccountID) {
+                        continue;
+                    }
                     const payingAccount = await tx
                         .select()
                         .from(accounts_schema_1.accounts)
@@ -707,67 +719,94 @@ exports.transactionService = {
                 return;
             }
             // Revertir impacto en cuentas (transacción individual)
-            const sourceAccount = await tx
-                .select()
-                .from(accounts_schema_1.accounts)
-                .where((0, drizzle_orm_1.eq)(accounts_schema_1.accounts.id, txToDelete.accountID))
-                .get();
-            if (sourceAccount) {
-                const isSourceCreditCard = isCreditCard(sourceAccount.type, sourceAccount.tag);
-                if (txToDelete.type === "Income") {
-                    const restoredBalance = isSourceCreditCard
-                        ? (sourceAccount.amount ?? 0) + txToDelete.amount
-                        : (sourceAccount.amount ?? 0) - txToDelete.amount;
-                    await tx
-                        .update(accounts_schema_1.accounts)
-                        .set({
-                        amount: restoredBalance,
-                        updatedAt: (0, drizzle_orm_1.sql) `datetime('now', '-3 hours')`,
-                    })
-                        .where((0, drizzle_orm_1.eq)(accounts_schema_1.accounts.id, sourceAccount.id));
-                }
-                else if (txToDelete.type === "Expense") {
-                    const restoredBalance = isSourceCreditCard
-                        ? (sourceAccount.amount ?? 0) - txToDelete.amount
-                        : (sourceAccount.amount ?? 0) + txToDelete.amount;
-                    await tx
-                        .update(accounts_schema_1.accounts)
-                        .set({
-                        amount: restoredBalance,
-                        updatedAt: (0, drizzle_orm_1.sql) `datetime('now', '-3 hours')`,
-                    })
-                        .where((0, drizzle_orm_1.eq)(accounts_schema_1.accounts.id, sourceAccount.id));
-                }
-                else if (txToDelete.type === "Transfer" && txToDelete.toAccountID) {
-                    const destAccount = await tx
+            // Si es una compra en 1 pago con tarjeta que ya había sido pagada (status === 'paid'),
+            // reembolsar la cuenta pagadora (si aún existe) y nunca restar de nuevo la deuda en la tarjeta.
+            const isPaidSingleCardExpense = txToDelete.status === "paid";
+            if (isPaidSingleCardExpense) {
+                if (txToDelete.payingAccountID) {
+                    const payingAccount = await tx
                         .select()
                         .from(accounts_schema_1.accounts)
-                        .where((0, drizzle_orm_1.eq)(accounts_schema_1.accounts.id, txToDelete.toAccountID))
+                        .where((0, drizzle_orm_1.eq)(accounts_schema_1.accounts.id, txToDelete.payingAccountID))
                         .get();
-                    const isDestCreditCard = destAccount
-                        ? isCreditCard(destAccount.type, destAccount.tag)
-                        : false;
-                    const restoredSource = isSourceCreditCard
-                        ? (sourceAccount.amount ?? 0) - txToDelete.amount
-                        : (sourceAccount.amount ?? 0) + txToDelete.amount;
-                    await tx
-                        .update(accounts_schema_1.accounts)
-                        .set({
-                        amount: restoredSource,
-                        updatedAt: (0, drizzle_orm_1.sql) `datetime('now', '-3 hours')`,
-                    })
-                        .where((0, drizzle_orm_1.eq)(accounts_schema_1.accounts.id, sourceAccount.id));
-                    if (destAccount) {
-                        const restoredDest = isDestCreditCard
-                            ? (destAccount.amount ?? 0) + txToDelete.amount
-                            : (destAccount.amount ?? 0) - txToDelete.amount;
+                    if (payingAccount) {
+                        const isPayingCC = isCreditCard(payingAccount.type, payingAccount.tag);
+                        const restoredPayingBalance = isPayingCC
+                            ? (payingAccount.amount ?? 0) - txToDelete.amount
+                            : (payingAccount.amount ?? 0) + txToDelete.amount;
                         await tx
                             .update(accounts_schema_1.accounts)
                             .set({
-                            amount: restoredDest,
+                            amount: restoredPayingBalance,
                             updatedAt: (0, drizzle_orm_1.sql) `datetime('now', '-3 hours')`,
                         })
-                            .where((0, drizzle_orm_1.eq)(accounts_schema_1.accounts.id, destAccount.id));
+                            .where((0, drizzle_orm_1.eq)(accounts_schema_1.accounts.id, payingAccount.id));
+                    }
+                }
+            }
+            else {
+                const sourceAccount = await tx
+                    .select()
+                    .from(accounts_schema_1.accounts)
+                    .where((0, drizzle_orm_1.eq)(accounts_schema_1.accounts.id, txToDelete.accountID))
+                    .get();
+                if (sourceAccount) {
+                    const isSourceCreditCard = isCreditCard(sourceAccount.type, sourceAccount.tag);
+                    if (txToDelete.type === "Income") {
+                        const restoredBalance = isSourceCreditCard
+                            ? (sourceAccount.amount ?? 0) + txToDelete.amount
+                            : (sourceAccount.amount ?? 0) - txToDelete.amount;
+                        await tx
+                            .update(accounts_schema_1.accounts)
+                            .set({
+                            amount: restoredBalance,
+                            updatedAt: (0, drizzle_orm_1.sql) `datetime('now', '-3 hours')`,
+                        })
+                            .where((0, drizzle_orm_1.eq)(accounts_schema_1.accounts.id, sourceAccount.id));
+                    }
+                    else if (txToDelete.type === "Expense") {
+                        const restoredBalance = isSourceCreditCard
+                            ? (sourceAccount.amount ?? 0) - txToDelete.amount
+                            : (sourceAccount.amount ?? 0) + txToDelete.amount;
+                        await tx
+                            .update(accounts_schema_1.accounts)
+                            .set({
+                            amount: restoredBalance,
+                            updatedAt: (0, drizzle_orm_1.sql) `datetime('now', '-3 hours')`,
+                        })
+                            .where((0, drizzle_orm_1.eq)(accounts_schema_1.accounts.id, sourceAccount.id));
+                    }
+                    else if (txToDelete.type === "Transfer" && txToDelete.toAccountID) {
+                        const destAccount = await tx
+                            .select()
+                            .from(accounts_schema_1.accounts)
+                            .where((0, drizzle_orm_1.eq)(accounts_schema_1.accounts.id, txToDelete.toAccountID))
+                            .get();
+                        const isDestCreditCard = destAccount
+                            ? isCreditCard(destAccount.type, destAccount.tag)
+                            : false;
+                        const restoredSource = isSourceCreditCard
+                            ? (sourceAccount.amount ?? 0) - txToDelete.amount
+                            : (sourceAccount.amount ?? 0) + txToDelete.amount;
+                        await tx
+                            .update(accounts_schema_1.accounts)
+                            .set({
+                            amount: restoredSource,
+                            updatedAt: (0, drizzle_orm_1.sql) `datetime('now', '-3 hours')`,
+                        })
+                            .where((0, drizzle_orm_1.eq)(accounts_schema_1.accounts.id, sourceAccount.id));
+                        if (destAccount) {
+                            const restoredDest = isDestCreditCard
+                                ? (destAccount.amount ?? 0) + txToDelete.amount
+                                : (destAccount.amount ?? 0) - txToDelete.amount;
+                            await tx
+                                .update(accounts_schema_1.accounts)
+                                .set({
+                                amount: restoredDest,
+                                updatedAt: (0, drizzle_orm_1.sql) `datetime('now', '-3 hours')`,
+                            })
+                                .where((0, drizzle_orm_1.eq)(accounts_schema_1.accounts.id, destAccount.id));
+                        }
                     }
                 }
             }
@@ -843,9 +882,12 @@ exports.transactionService = {
             if (payingAccount.id === installment.accountID) {
                 throw new AppError_1.AppError("No puedes pagar la cuota utilizando la misma tarjeta de crédito", 400, "SAME_ACCOUNT_PAYMENT");
             }
-            // 3. Valida saldo suficiente en la cuenta de pago
+            // 3. No permitir pagar cuotas utilizando otra tarjeta de crédito y validar saldo suficiente
             const isPayingCard = isCreditCard(payingAccount.type, payingAccount.tag);
-            if (!isPayingCard && (payingAccount.amount ?? 0) < installment.amount) {
+            if (isPayingCard) {
+                throw new AppError_1.AppError("No puedes pagar una cuota utilizando una tarjeta de crédito. Selecciona una cuenta bancaria, billetera o efectivo.", 400, "CREDIT_CARD_PAYING_ACCOUNT_NOT_ALLOWED");
+            }
+            if ((payingAccount.amount ?? 0) < installment.amount) {
                 throw new AppError_1.AppError("Saldo insuficiente en la cuenta de pago", 400, "INSUFFICIENT_FUNDS");
             }
             // 4. Buscar tarjeta de crédito asociada a la cuota
@@ -858,9 +900,7 @@ exports.transactionService = {
                 throw new AppError_1.AppError("Tarjeta de crédito asociada a la cuota no encontrada", 404, "ACCOUNT_NOT_FOUND");
             }
             // 5. Resta el monto de la cuota al saldo de la cuenta de pago
-            const newPayingBalance = isPayingCard
-                ? (payingAccount.amount ?? 0) + installment.amount
-                : (payingAccount.amount ?? 0) - installment.amount;
+            const newPayingBalance = (payingAccount.amount ?? 0) - installment.amount;
             await tx
                 .update(accounts_schema_1.accounts)
                 .set({
@@ -1050,5 +1090,37 @@ exports.transactionService = {
             category: r.category?.id ? r.category : null,
             entity: r.entity?.id ? r.entity : null,
         }));
+    },
+    updateTransactionCategory: async (id, userID, categoryID) => {
+        const oldTx = await exports.transactionService.getTransactionById(id, userID);
+        if (oldTx.type === "Transfer") {
+            throw new AppError_1.AppError("Las transferencias no llevan categoría", 400, "INVALID_TRANSACTION_TYPE");
+        }
+        const finalCategoryID = categoryID && categoryID.trim() !== "" ? categoryID : null;
+        if (finalCategoryID) {
+            const cat = await categories_service_1.categoryService.getCategoryById(finalCategoryID, userID);
+            if (cat.status === "Inactive") {
+                throw new AppError_1.AppError("No se pueden registrar transacciones con una categoría inactiva", 400, "INACTIVE_CATEGORY");
+            }
+        }
+        if (oldTx.installmentGroupId) {
+            await db_1.db
+                .update(transactions_schema_1.transactions)
+                .set({
+                categoryID: finalCategoryID,
+                updatedAt: (0, drizzle_orm_1.sql) `datetime('now', '-3 hours')`,
+            })
+                .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(transactions_schema_1.transactions.installmentGroupId, oldTx.installmentGroupId), (0, drizzle_orm_1.eq)(transactions_schema_1.transactions.userID, userID)));
+        }
+        else {
+            await db_1.db
+                .update(transactions_schema_1.transactions)
+                .set({
+                categoryID: finalCategoryID,
+                updatedAt: (0, drizzle_orm_1.sql) `datetime('now', '-3 hours')`,
+            })
+                .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(transactions_schema_1.transactions.id, id), (0, drizzle_orm_1.eq)(transactions_schema_1.transactions.userID, userID)));
+        }
+        return await exports.transactionService.getTransactionById(id, userID);
     },
 };

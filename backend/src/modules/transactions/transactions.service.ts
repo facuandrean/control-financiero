@@ -306,6 +306,8 @@ export const transactionService = {
           date: currentDate,
           description: currentDescription,
           status: "pending",
+          createdAt: sql`datetime('now', '-3 hours')` as unknown as string,
+          updatedAt: sql`datetime('now', '-3 hours')` as unknown as string,
         });
       }
 
@@ -374,6 +376,11 @@ export const transactionService = {
       }
 
       // Insertar transacción
+      // Las compras en 1 pago con tarjeta de crédito también nacen como "pending"
+      // para aparecer en cuotas/resumen pendiente del mes de vencimiento y poder pagarse.
+      const finalStatus =
+        isCard && data.type === "Expense" ? "pending" : data.status || "completed";
+
       await tx.insert(transactions).values({
         id: transactionId,
         userID: data.userID,
@@ -385,7 +392,7 @@ export const transactionService = {
         entityID: finalEntityID,
         date: data.date,
         description: data.description,
-        status: data.status || "completed",
+        status: finalStatus,
         createdAt: sql`datetime('now', '-3 hours')`,
         updatedAt: sql`datetime('now', '-3 hours')`,
       });
@@ -639,6 +646,8 @@ export const transactionService = {
             entityID: targetEntityID,
             date: addMonthsToDate(targetDate, i - 1),
             description: `${baseDescription} (Cuota ${i}/${updateInstallmentsCount})`,
+            createdAt: sql`datetime('now', '-3 hours')` as unknown as string,
+            updatedAt: sql`datetime('now', '-3 hours')` as unknown as string,
           });
         }
         if (extraInstallments.length > 0) {
@@ -782,19 +791,25 @@ export const transactionService = {
         // 2. Suma el monto total de todas las cuotas del grupo
         const totalGroupAmount = groupTransactions.reduce((sum, t) => sum + t.amount, 0);
 
-        // 3. Itera sobre las cuotas del grupo que tengan status === 'paid' y posean payingAccountID
+        // 3. Itera sobre TODAS las cuotas del grupo con status === 'paid'.
+        // Contamos totalPaidAmount incluso si payingAccountID pasó a null (cuenta eliminada),
+        // para no restar dos veces la deuda en la tarjeta de crédito.
         const paidInstallments = groupTransactions.filter(
-          (t) => t.status === "paid" && t.payingAccountID
+          (t) => t.status === "paid"
         );
         let totalPaidAmount = 0;
 
         for (const paidInst of paidInstallments) {
           totalPaidAmount += paidInst.amount;
 
+          if (!paidInst.payingAccountID) {
+            continue;
+          }
+
           const payingAccount = await tx
             .select()
             .from(accounts)
-            .where(eq(accounts.id, paidInst.payingAccountID!))
+            .where(eq(accounts.id, paidInst.payingAccountID))
             .get();
 
           if (payingAccount) {
@@ -900,74 +915,103 @@ export const transactionService = {
       }
 
       // Revertir impacto en cuentas (transacción individual)
-      const sourceAccount = await tx
-        .select()
-        .from(accounts)
-        .where(eq(accounts.id, txToDelete.accountID))
-        .get();
+      // Si es una compra en 1 pago con tarjeta que ya había sido pagada (status === 'paid'),
+      // reembolsar la cuenta pagadora (si aún existe) y nunca restar de nuevo la deuda en la tarjeta.
+      const isPaidSingleCardExpense = txToDelete.status === "paid";
 
-      if (sourceAccount) {
-        const isSourceCreditCard = isCreditCard(sourceAccount.type, sourceAccount.tag);
-
-        if (txToDelete.type === "Income") {
-          const restoredBalance = isSourceCreditCard
-            ? (sourceAccount.amount ?? 0) + txToDelete.amount
-            : (sourceAccount.amount ?? 0) - txToDelete.amount;
-
-          await tx
-            .update(accounts)
-            .set({
-              amount: restoredBalance,
-              updatedAt: sql`datetime('now', '-3 hours')`,
-            })
-            .where(eq(accounts.id, sourceAccount.id));
-        } else if (txToDelete.type === "Expense") {
-          const restoredBalance = isSourceCreditCard
-            ? (sourceAccount.amount ?? 0) - txToDelete.amount
-            : (sourceAccount.amount ?? 0) + txToDelete.amount;
-
-          await tx
-            .update(accounts)
-            .set({
-              amount: restoredBalance,
-              updatedAt: sql`datetime('now', '-3 hours')`,
-            })
-            .where(eq(accounts.id, sourceAccount.id));
-        } else if (txToDelete.type === "Transfer" && txToDelete.toAccountID) {
-          const destAccount = await tx
+      if (isPaidSingleCardExpense) {
+        if (txToDelete.payingAccountID) {
+          const payingAccount = await tx
             .select()
             .from(accounts)
-            .where(eq(accounts.id, txToDelete.toAccountID))
+            .where(eq(accounts.id, txToDelete.payingAccountID))
             .get();
 
-          const isDestCreditCard = destAccount
-            ? isCreditCard(destAccount.type, destAccount.tag)
-            : false;
-
-          const restoredSource = isSourceCreditCard
-            ? (sourceAccount.amount ?? 0) - txToDelete.amount
-            : (sourceAccount.amount ?? 0) + txToDelete.amount;
-
-          await tx
-            .update(accounts)
-            .set({
-              amount: restoredSource,
-              updatedAt: sql`datetime('now', '-3 hours')`,
-            })
-            .where(eq(accounts.id, sourceAccount.id));
-
-          if (destAccount) {
-            const restoredDest = isDestCreditCard
-              ? (destAccount.amount ?? 0) + txToDelete.amount
-              : (destAccount.amount ?? 0) - txToDelete.amount;
+          if (payingAccount) {
+            const isPayingCC = isCreditCard(payingAccount.type, payingAccount.tag);
+            const restoredPayingBalance = isPayingCC
+              ? (payingAccount.amount ?? 0) - txToDelete.amount
+              : (payingAccount.amount ?? 0) + txToDelete.amount;
 
             await tx
               .update(accounts)
               .set({
-                amount: restoredDest,
+                amount: restoredPayingBalance,
                 updatedAt: sql`datetime('now', '-3 hours')`,
               })
-              .where(eq(accounts.id, destAccount.id));
+              .where(eq(accounts.id, payingAccount.id));
+          }
+        }
+      } else {
+        const sourceAccount = await tx
+          .select()
+          .from(accounts)
+          .where(eq(accounts.id, txToDelete.accountID))
+          .get();
+
+        if (sourceAccount) {
+          const isSourceCreditCard = isCreditCard(sourceAccount.type, sourceAccount.tag);
+
+          if (txToDelete.type === "Income") {
+            const restoredBalance = isSourceCreditCard
+              ? (sourceAccount.amount ?? 0) + txToDelete.amount
+              : (sourceAccount.amount ?? 0) - txToDelete.amount;
+
+            await tx
+              .update(accounts)
+              .set({
+                amount: restoredBalance,
+                updatedAt: sql`datetime('now', '-3 hours')`,
+              })
+              .where(eq(accounts.id, sourceAccount.id));
+          } else if (txToDelete.type === "Expense") {
+            const restoredBalance = isSourceCreditCard
+              ? (sourceAccount.amount ?? 0) - txToDelete.amount
+              : (sourceAccount.amount ?? 0) + txToDelete.amount;
+
+            await tx
+              .update(accounts)
+              .set({
+                amount: restoredBalance,
+                updatedAt: sql`datetime('now', '-3 hours')`,
+              })
+              .where(eq(accounts.id, sourceAccount.id));
+          } else if (txToDelete.type === "Transfer" && txToDelete.toAccountID) {
+            const destAccount = await tx
+              .select()
+              .from(accounts)
+              .where(eq(accounts.id, txToDelete.toAccountID))
+              .get();
+
+            const isDestCreditCard = destAccount
+              ? isCreditCard(destAccount.type, destAccount.tag)
+              : false;
+
+            const restoredSource = isSourceCreditCard
+              ? (sourceAccount.amount ?? 0) - txToDelete.amount
+              : (sourceAccount.amount ?? 0) + txToDelete.amount;
+
+            await tx
+              .update(accounts)
+              .set({
+                amount: restoredSource,
+                updatedAt: sql`datetime('now', '-3 hours')`,
+              })
+              .where(eq(accounts.id, sourceAccount.id));
+
+            if (destAccount) {
+              const restoredDest = isDestCreditCard
+                ? (destAccount.amount ?? 0) + txToDelete.amount
+                : (destAccount.amount ?? 0) - txToDelete.amount;
+
+              await tx
+                .update(accounts)
+                .set({
+                  amount: restoredDest,
+                  updatedAt: sql`datetime('now', '-3 hours')`,
+                })
+                .where(eq(accounts.id, destAccount.id));
+            }
           }
         }
       }
@@ -1064,9 +1108,16 @@ export const transactionService = {
         throw new AppError("No puedes pagar la cuota utilizando la misma tarjeta de crédito", 400, "SAME_ACCOUNT_PAYMENT");
       }
 
-      // 3. Valida saldo suficiente en la cuenta de pago
+      // 3. No permitir pagar cuotas utilizando otra tarjeta de crédito y validar saldo suficiente
       const isPayingCard = isCreditCard(payingAccount.type, payingAccount.tag);
-      if (!isPayingCard && (payingAccount.amount ?? 0) < installment.amount) {
+      if (isPayingCard) {
+        throw new AppError(
+          "No puedes pagar una cuota utilizando una tarjeta de crédito. Selecciona una cuenta bancaria, billetera o efectivo.",
+          400,
+          "CREDIT_CARD_PAYING_ACCOUNT_NOT_ALLOWED"
+        );
+      }
+      if ((payingAccount.amount ?? 0) < installment.amount) {
         throw new AppError("Saldo insuficiente en la cuenta de pago", 400, "INSUFFICIENT_FUNDS");
       }
 
@@ -1082,9 +1133,7 @@ export const transactionService = {
       }
 
       // 5. Resta el monto de la cuota al saldo de la cuenta de pago
-      const newPayingBalance = isPayingCard
-        ? (payingAccount.amount ?? 0) + installment.amount
-        : (payingAccount.amount ?? 0) - installment.amount;
+      const newPayingBalance = (payingAccount.amount ?? 0) - installment.amount;
 
       await tx
         .update(accounts)
@@ -1304,5 +1353,56 @@ export const transactionService = {
       category: r.category?.id ? r.category : null,
       entity: r.entity?.id ? r.entity : null,
     }));
+  },
+
+  updateTransactionCategory: async (
+    id: string,
+    userID: string,
+    categoryID: string | null
+  ): Promise<TransactionWithDetails> => {
+    const oldTx = await transactionService.getTransactionById(id, userID);
+
+    if (oldTx.type === "Transfer") {
+      throw new AppError("Las transferencias no llevan categoría", 400, "INVALID_TRANSACTION_TYPE");
+    }
+
+    const finalCategoryID =
+      categoryID && categoryID.trim() !== "" ? categoryID : null;
+
+    if (finalCategoryID) {
+      const cat = await categoryService.getCategoryById(finalCategoryID, userID);
+      if (cat.status === "Inactive") {
+        throw new AppError(
+          "No se pueden registrar transacciones con una categoría inactiva",
+          400,
+          "INACTIVE_CATEGORY"
+        );
+      }
+    }
+
+    if (oldTx.installmentGroupId) {
+      await db
+        .update(transactions)
+        .set({
+          categoryID: finalCategoryID,
+          updatedAt: sql`datetime('now', '-3 hours')`,
+        })
+        .where(
+          and(
+            eq(transactions.installmentGroupId, oldTx.installmentGroupId),
+            eq(transactions.userID, userID)
+          )
+        );
+    } else {
+      await db
+        .update(transactions)
+        .set({
+          categoryID: finalCategoryID,
+          updatedAt: sql`datetime('now', '-3 hours')`,
+        })
+        .where(and(eq(transactions.id, id), eq(transactions.userID, userID)));
+    }
+
+    return await transactionService.getTransactionById(id, userID);
   },
 };

@@ -105,4 +105,16 @@ exports.transactionController = {
             next(error);
         }
     },
+    updateTransactionCategory: async (req, res, next) => {
+        try {
+            const id = req.params.id;
+            const userID = req.user.id;
+            const validatedData = transactions_validators_1.updateTransactionCategorySchema.parse(req.body);
+            const updatedTransaction = await transactions_service_1.transactionService.updateTransactionCategory(id, userID, validatedData.categoryID ?? null);
+            return (0, responses_1.sendSuccess)(res, updatedTransaction, "Categoría actualizada exitosamente");
+        }
+        catch (error) {
+            next(error);
+        }
+    },
 };
