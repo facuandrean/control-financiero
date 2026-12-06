@@ -30,14 +30,14 @@
 }
 
 /* Cabecera del detalle */
-.ad-header {
+.account-detail-header {
   display: flex;
   align-items: center;
   gap: 16px;
   min-width: 0;
 }
 
-.ad-icon-box {
+.account-detail-icon-box {
   width: 56px;
   height: 56px;
   background-color: transparent;
@@ -51,12 +51,12 @@
   flex-shrink: 0;
 }
 
-.ad-title {
+.account-detail-title {
   min-width: 0;
   flex: 1;
 }
 
-.ad-title h2 {
+.account-detail-title h2 {
   margin: 0;
   color: #111827;
   /* Dark */
@@ -65,7 +65,7 @@
   word-break: break-word;
 }
 
-.ad-title p {
+.account-detail-title p {
   margin: 2px 0 8px 0;
   color: #4b5563;
   /* Dark gray */
@@ -92,8 +92,8 @@
 }
 
 .badge-ahorro {
-  background-color: #fef3c7 !important;
-  color: #d97706 !important;
+  background-color: #a4ebe1ff !important;
+  color: #0f766e !important;
 }
 
 .badge-billetera {
@@ -102,8 +102,8 @@
 }
 
 .badge-crédito {
-  background-color: #fee2e2 !important;
-  color: #c46262 !important;
+  background-color: #fef3c7 !important;
+  color: #d97706 !important;
 }
 
 .badge-efectivo {
@@ -112,7 +112,7 @@
 }
 
 /* Caja principal de saldo */
-.ad-main-balance {
+.account-detail-balance {
   background-color: rgba(241, 245, 249, 0.5);
   /* Very light gray */
   border: 1px solid #e2e8f0;
@@ -125,7 +125,7 @@
   width: 100%;
 }
 
-.ad-main-balance p {
+.account-detail-balance p {
   margin: 0;
   color: #4b5563;
   font-size: 0.75rem;
@@ -134,7 +134,7 @@
   letter-spacing: 1px;
 }
 
-.ad-main-balance h1 {
+.account-detail-balance h1 {
   margin: 0;
   color: #111827;
   font-size: 2rem;
@@ -144,13 +144,13 @@
 }
 
 /* Lista de Atributos */
-.ad-attributes-list {
+.account-detail-attributes {
   display: flex;
   flex-direction: column;
   width: 100%;
 }
 
-.ad-row {
+.account-detail-row {
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -160,18 +160,18 @@
   min-width: 0;
 }
 
-.ad-row:last-child {
+.account-detail-row:last-child {
   border-bottom: none;
 }
 
-.ad-label {
+.account-detail-label {
   color: #64748b;
   /* Medium gray */
   font-size: 0.9rem;
   flex-shrink: 0;
 }
 
-.ad-value {
+.account-detail-value {
   color: #111827;
   /* Dark */
   font-size: 0.9rem;
@@ -186,7 +186,7 @@
   gap: 8px;
 }
 
-.description-row .ad-value {
+.description-row .account-detail-value {
   color: #4b5563;
   line-height: 1.5;
   font-weight: 400;
@@ -194,7 +194,7 @@
 }
 
 /* Botonera de acciones */
-.ad-actions {
+.account-detail-actions {
   display: flex;
   gap: 12px;
   margin-top: 16px;
@@ -277,29 +277,29 @@
     border-radius: 12px;
   }
 
-  .ad-header {
+  .account-detail-header {
     gap: 12px;
   }
 
-  .ad-icon-box {
+  .account-detail-icon-box {
     width: 44px;
     height: 44px;
     font-size: 1.25rem;
   }
 
-  .ad-main-balance {
+  .account-detail-balance {
     padding: 1rem;
   }
 
-  .ad-main-balance h1 {
+  .account-detail-balance h1 {
     font-size: 1.5rem;
   }
 
-  .ad-row {
+  .account-detail-row {
     padding: 12px 0;
   }
 
-  .ad-actions {
+  .account-detail-actions {
     flex-direction: column;
     gap: 8px;
   }

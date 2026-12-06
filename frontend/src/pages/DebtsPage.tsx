@@ -539,8 +539,8 @@ export const DebtsPage = ({ section }: DebtsPageProps) => {
                       }}
                     >
                       {editingInitialDebt.type === 'Payable'
-                        ? 'Debo (Pago)'
-                        : 'Me deben (Cobro)'}
+                        ? 'YO LE DEBO'
+                        : 'ME DEBE'}
                     </span>
                   </div>
                 </div>

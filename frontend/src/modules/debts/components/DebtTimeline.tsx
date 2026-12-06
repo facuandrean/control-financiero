@@ -78,7 +78,7 @@ export const DebtTimeline = ({
             className={`debt-type-pill ${debt.type === 'Receivable' ? 'pill-receivable' : 'pill-payable'
               }`}
           >
-            {debt.type === 'Receivable' ? 'Me deben (Cobro)' : 'Debo (Pago)'}
+            {debt.type === 'Receivable' ? 'ME DEBE' : 'YO LE DEBO'}
           </span>
         </div>
         <div className="debt-timeline-summary-row">

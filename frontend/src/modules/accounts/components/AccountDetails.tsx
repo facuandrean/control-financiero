@@ -59,11 +59,11 @@ export const AccountDetails = ({ account, onEdit, onDeactivate, onReactivate }: 
     <div className="account-details-card">
 
       {/* CABECERA */}
-      <div className="ad-header">
-        <div className="ad-icon-box" style={{ color: getSolidPastelColor() }}>
+      <div className="account-detail-header">
+        <div className="account-detail-icon-box" style={{ color: getSolidPastelColor() }}>
           {getIcon()}
         </div>
-        <div className="ad-title">
+        <div className="account-detail-title">
           <h2>{account.name}</h2>
           <p>{account.bank}</p>
           <span className={`account-badge badge-${account.tag}`}>{account.type}</span>
@@ -71,63 +71,63 @@ export const AccountDetails = ({ account, onEdit, onDeactivate, onReactivate }: 
       </div>
 
       {/* SALDO PRINCIPAL */}
-      <div className="ad-main-balance">
+      <div className="account-detail-balance">
         <p>{isCredit ? 'DEUDA ACTUAL' : 'SALDO DISPONIBLE'}</p>
         <h1>{formatMoney(account.amount || 0)}</h1>
       </div>
 
       {/* LISTA DE ATRIBUTOS (Se adapta) */}
-      <div className="ad-attributes-list">
-        <div className="ad-row">
-          <span className="ad-label">Banco</span>
-          <span className="ad-value">{account.bank}</span>
+      <div className="account-detail-attributes">
+        <div className="account-detail-row">
+          <span className="account-detail-label">Banco</span>
+          <span className="account-detail-value">{account.bank}</span>
         </div>
-        <div className="ad-row">
-          <span className="ad-label">Tipo de cuenta</span>
-          <span className="ad-value">{account.type}</span>
+        <div className="account-detail-row">
+          <span className="account-detail-label">Tipo de cuenta</span>
+          <span className="account-detail-value">{account.type}</span>
         </div>
-        <div className="ad-row">
-          <span className="ad-label">Estado</span>
-          <span className="ad-value">{account.status === 'Active' ? 'Activa' : 'Inactiva'}</span>
+        <div className="account-detail-row">
+          <span className="account-detail-label">Estado</span>
+          <span className="account-detail-value">{account.status === 'Active' ? 'Activa' : 'Inactiva'}</span>
         </div>
         {account.lastDigits && (
-          <div className="ad-row">
-            <span className="ad-label">Terminación</span>
-            <span className="ad-value">**** {account.lastDigits}</span>
+          <div className="account-detail-row">
+            <span className="account-detail-label">Terminación</span>
+            <span className="account-detail-value">**** {account.lastDigits}</span>
           </div>
         )}
 
         {isCredit && (
           <>
-            <div className="ad-row">
-              <span className="ad-label">Límite de crédito</span>
-              <span className="ad-value">{formatMoney(account.creditLimit || 0)}</span>
+            <div className="account-detail-row">
+              <span className="account-detail-label">Límite de crédito</span>
+              <span className="account-detail-value">{formatMoney(account.creditLimit || 0)}</span>
             </div>
             {account.closingDay && (
-              <div className="ad-row">
-                <span className="ad-label">Día de cierre</span>
-                <span className="ad-value">{account.closingDay} del mes</span>
+              <div className="account-detail-row">
+                <span className="account-detail-label">Día de cierre</span>
+                <span className="account-detail-value">{account.closingDay} del mes</span>
               </div>
             )}
             {account.dueDate && (
-              <div className="ad-row">
-                <span className="ad-label">Día de vencimiento</span>
-                <span className="ad-value">{account.dueDate} del mes</span>
+              <div className="account-detail-row">
+                <span className="account-detail-label">Día de vencimiento</span>
+                <span className="account-detail-value">{account.dueDate} del mes</span>
               </div>
             )}
           </>
         )}
 
         {account.description && (
-          <div className="ad-row description-row">
-            <span className="ad-label">Descripción</span>
-            <span className="ad-value">{account.description}</span>
+          <div className="account-detail-row description-row">
+            <span className="account-detail-label">Descripción</span>
+            <span className="account-detail-value">{account.description}</span>
           </div>
         )}
       </div>
 
       {/* BOTONERA ACCIONES */}
-      <div className="ad-actions">
+      <div className="account-detail-actions">
         {onEdit && account.status === 'Active' && (
           <button className="btn-edit-account" onClick={onEdit}>
             <BsPencil /> Editar

@@ -101,7 +101,7 @@ export const DebtLedgerView: React.FC<DebtLedgerViewProps> = ({
               className={`debt-type-pill ${debt.type === 'Receivable' ? 'pill-receivable' : 'pill-payable'
                 }`}
             >
-              {debt.type === 'Receivable' ? 'Me deben (Cobro)' : 'Debo (Pago)'}
+              {debt.type === 'Receivable' ? 'ME DEBE' : 'YO LE DEBO'}
             </span>
           </div>
         </div>
@@ -201,8 +201,8 @@ export const DebtLedgerView: React.FC<DebtLedgerViewProps> = ({
                 <th style={{ width: '15%' }}>Fecha</th>
                 <th style={{ width: '10%' }}>Tipo</th>
                 <th style={{ width: '40%' }}>Concepto / Descripción</th>
-                <th style={{ width: '13%' }}>Cuenta</th>
-                <th style={{ width: '17%' }}>Monto</th>
+                <th style={{ width: '17%' }}>Cuenta</th>
+                <th style={{ width: '13%' }}>Monto</th>
                 <th style={{ width: '5%', textAlign: 'center' }}></th>
               </tr>
             </thead>
@@ -274,7 +274,7 @@ export const DebtLedgerView: React.FC<DebtLedgerViewProps> = ({
 
                 {/* 2. Tipo */}
                 <td>
-                  <span className="pill-initial">Deuda inicial</span>
+                  <span className="pill-initial">Inicio</span>
                 </td>
 
                 {/* 3. Concepto / Descripción */}

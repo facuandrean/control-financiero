@@ -38,8 +38,8 @@ const ACCOUNT_TAG_COLORS: Record<string, AccountTagColors> = {
   efectivo: { solid: '#4c9767', pastel: '#dcfce7' },
   billetera: { solid: '#7c3aed', pastel: '#ede9fe' },
   corriente: { solid: '#2563eb', pastel: '#dbeafe' },
-  ahorro: { solid: '#d97706', pastel: '#fef3c7' },
-  crédito: { solid: '#c46262', pastel: '#fee2e2' },
+  ahorro: { solid: '#4ad6c4ff', pastel: '#a4ebe1ff' },
+  crédito: { solid: '#d97706', pastel: '#fef3c7' },
 };
 
 const DEFAULT_ACCOUNT_TAG_COLORS: AccountTagColors = { solid: '#64748b', pastel: '#f1f5f9' };

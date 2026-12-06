@@ -82,7 +82,7 @@
 
 .badge-settled {
   background-color: #dcfce7;
-  color: #4c9767;
+  color: #4c9767 !important;
 }
 
 .debt-card-body {
