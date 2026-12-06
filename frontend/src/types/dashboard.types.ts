@@ -13,6 +13,8 @@ export interface RecentTransactionItem {
   type: string;
   createdAt?: string;
   status?: string;
+  accountID?: string;
+  categoryID?: string | null;
   installments?: number | null;
   installmentGroupId?: string | null;
   payingAccountID?: string | null;

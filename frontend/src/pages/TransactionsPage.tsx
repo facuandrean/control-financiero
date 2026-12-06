@@ -11,7 +11,9 @@ import {
   TransactionList,
   TransactionForm,
   ModalTransactionDetails,
+  ModalPayInstallment,
   useTransactions,
+  type PayInstallmentTarget,
 } from '../modules/transactions';
 import { useAccounts } from '../modules/accounts';
 import { useAuthStore } from '../store';
@@ -76,8 +78,10 @@ export const TransactionsPage = ({ section }: TransactionsPageProps) => {
     useState<Transaction | null>(null);
   const [detailTransaction, setDetailTransaction] =
     useState<Transaction | null>(null);
+  const [installmentToPay, setInstallmentToPay] =
+    useState<PayInstallmentTarget | null>(null);
   const [isSuccessClosing, setIsSuccessClosing] = useState(false);
-  const { fetchAccounts } = useAccounts();
+  const { accounts, fetchAccounts } = useAccounts();
 
   const loadData = useCallback(async () => {
     await fetchAccounts();
@@ -352,12 +356,30 @@ export const TransactionsPage = ({ section }: TransactionsPageProps) => {
         id="transaction-details-modal"
         transaction={detailTransaction}
         onClose={() => setDetailTransaction(null)}
+        onCategoryUpdated={async (updatedTx) => {
+          if (updatedTx) {
+            setDetailTransaction(updatedTx);
+          }
+          await loadData();
+        }}
+        onPay={(tx) => {
+          const fullTx = tx as Transaction;
+          setInstallmentToPay({
+            id: fullTx.id,
+            description: fullTx.description || 'Cuota pendiente',
+            cardName: fullTx.account?.name || 'Tarjeta de Crédito',
+            date: fullTx.date,
+            amount: fullTx.amount,
+            accountID: fullTx.accountID,
+          });
+          openModal({ idModal: 'transaction-pay-installment-modal' });
+        }}
         onUnpay={async (tx) => {
-          const isOk = await unpayInstallment(tx.id);
-          if (isOk) {
+          const result = await unpayInstallment(tx.id);
+          if (result.ok) {
             await loadData();
           } else {
-            throw new Error(error || 'Error al deshacer el pago');
+            throw new Error(result.error || 'Error al deshacer el pago');
           }
         }}
         onDelete={(tx) => {
@@ -366,6 +388,18 @@ export const TransactionsPage = ({ section }: TransactionsPageProps) => {
           clearSuccess();
           openModal({ idModal: 'transaction-delete-modal' });
         }}
+      />
+
+      {/* MODAL PAGAR CUOTA */}
+      <ModalPayInstallment
+        id="transaction-pay-installment-modal"
+        formId="transaction-pay-installment-form"
+        installment={installmentToPay}
+        accounts={accounts}
+        onSuccess={async () => {
+          await loadData();
+        }}
+        onHidden={() => setInstallmentToPay(null)}
       />
     </MainLayout>
   );

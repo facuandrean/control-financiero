@@ -105,20 +105,53 @@ export const useTransactions = () => {
     }
   };
 
-  const unpayInstallment = async (id: string): Promise<boolean> => {
+  const unpayInstallment = async (
+    id: string
+  ): Promise<{ ok: boolean; error?: string }> => {
     setLoading(true);
     setError(null);
     setSuccess(null);
     try {
       await api.post(`/transactions/${id}/unpay`);
       setSuccess('¡Pago de cuota deshecho exitosamente!');
-      await fetchTransactions(lastFiltersRef.current);
-      return true;
+      return { ok: true };
     } catch (err: any) {
       const msg =
         err.response?.data?.message || 'Error al deshacer el pago de la cuota';
       setError(msg);
-      return false;
+      return { ok: false, error: msg };
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const updateTransactionCategory = async (
+    id: string,
+    categoryID: string | null
+  ): Promise<Transaction | null> => {
+    setLoading(true);
+    setError(null);
+    setSuccess(null);
+    try {
+      const res = await api.patch(`/transactions/${id}/category`, { categoryID });
+      const updatedTx: Transaction = res.data?.data || res.data;
+      setTransactions((prev) =>
+        prev.map((t) => {
+          if (updatedTx.installmentGroupId && t.installmentGroupId === updatedTx.installmentGroupId) {
+            return { ...t, categoryID: updatedTx.categoryID, category: updatedTx.category };
+          }
+          if (t.id === id) {
+            return updatedTx;
+          }
+          return t;
+        })
+      );
+      setSuccess('¡Categoría actualizada exitosamente!');
+      return updatedTx;
+    } catch (err: any) {
+      const msg = err.response?.data?.message || 'Error al actualizar la categoría';
+      setError(msg);
+      return null;
     } finally {
       setLoading(false);
     }
@@ -131,6 +164,7 @@ export const useTransactions = () => {
     success,
     fetchTransactions,
     createTransaction,
+    updateTransactionCategory,
     deleteTransaction,
     payInstallment,
     unpayInstallment,

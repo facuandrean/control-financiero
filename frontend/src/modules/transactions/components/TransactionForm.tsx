@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   useWatch,
   type Control,
@@ -9,7 +9,12 @@ import { Form, Input, Select } from '../../../components/ui';
 import { useAccounts } from '../../accounts';
 import { useCategories } from '../../categories';
 import { useEntities } from '../../entities';
-import { addMonthsToDateString, getLocalDateString } from '../../../utils/date.utils';
+import {
+  addMonthsToDateString,
+  cleanDateString,
+  formatDisplayDate,
+  getLocalDateString,
+} from '../../../utils/date.utils';
 import type { Account } from '../../../types/account.types';
 import type {
   CreateTransactionDTO,
@@ -18,16 +23,77 @@ import type {
 import './transactionForm.css';
 
 /**
- * Defines in which month the first installment of a credit card purchase is billed.
- * - `current_month`: the month of the selected date.
- * - `next_month`: the following month (next card statement).
+ * Month offset from the selected purchase date when the first installment is paid/due:
+ * - '0': same month as the purchase date (e.g. catch-up / already billed statement)
+ * - '1': next month (standard purchase before closing day when due next month)
+ * - '2': two months later (purchase after closing day when due next month)
  */
-type FirstInstallmentTiming = 'current_month' | 'next_month';
+type FirstInstallmentOffset = '0' | '1' | '2';
 
-const FIRST_INSTALLMENT_TIMING_OPTIONS: { value: FirstInstallmentTiming; label: string }[] = [
-  { value: 'current_month', label: 'Este mes (Mes de la fecha seleccionada)' },
-  { value: 'next_month', label: 'El próximo mes (Resumen siguiente)' },
+const SPANISH_MONTHS = [
+  'Enero',
+  'Febrero',
+  'Marzo',
+  'Abril',
+  'Mayo',
+  'Junio',
+  'Julio',
+  'Agosto',
+  'Septiembre',
+  'Octubre',
+  'Noviembre',
+  'Diciembre',
 ];
+
+/** Formats the month and year for a date shifted by `offsetMonths`. */
+const formatOffsetMonthYear = (baseDateStr: string, offsetMonths: number): string => {
+  const shifted = addMonthsToDateString(baseDateStr, offsetMonths);
+  const parts = cleanDateString(shifted).split('-');
+  if (parts.length !== 3) return '';
+  const year = parts[0];
+  const monthIdx = parseInt(parts[1], 10) - 1;
+  if (Number.isNaN(monthIdx) || monthIdx < 0 || monthIdx > 11) return '';
+  return `${SPANISH_MONTHS[monthIdx]} ${year}`;
+};
+
+/**
+ * Builds the start date for the 1st installment by shifting the base date by `offsetMonths`
+ * and clamping the day to the card's `dueDay` when configured.
+ */
+const buildInstallmentStartDate = (
+  baseDateStr: string,
+  offsetMonths: number,
+  dueDay?: number | null
+): string => {
+  const shifted = addMonthsToDateString(baseDateStr, offsetMonths);
+  if (!dueDay || dueDay < 1 || dueDay > 31) return shifted;
+
+  const parts = cleanDateString(shifted).split('-');
+  if (parts.length !== 3) return shifted;
+  const year = parseInt(parts[0], 10);
+  const monthIndex = parseInt(parts[1], 10) - 1;
+  if (Number.isNaN(year) || Number.isNaN(monthIndex)) return shifted;
+
+  const lastDay = new Date(year, monthIndex + 1, 0).getDate();
+  const clampedDay = Math.min(dueDay, lastDay);
+  return getLocalDateString(new Date(year, monthIndex, clampedDay));
+};
+
+/** Builds explicit month/year select options relative to the chosen purchase date. */
+const buildFirstInstallmentOptions = (
+  baseDateStr?: string
+): { value: FirstInstallmentOffset; label: string }[] => {
+  const refDate = baseDateStr && cleanDateString(baseDateStr) ? baseDateStr : getLocalDateString();
+  const m0 = formatOffsetMonthYear(refDate, 0);
+  const m1 = formatOffsetMonthYear(refDate, 1);
+  const m2 = formatOffsetMonthYear(refDate, 2);
+
+  return [
+    { value: '0', label: m0 ? `${m0} (Mes de la fecha elegida)` : 'Este mes (Mes de la fecha elegida)' },
+    { value: '1', label: m1 ? `${m1} (Mes siguiente)` : 'Mes siguiente' },
+    { value: '2', label: m2 ? `${m2} (En 2 meses)` : 'En 2 meses' },
+  ];
+};
 
 /** Sorts select options alphabetically by label (Spanish locale, case/accent insensitive). */
 const sortOptionsByLabel = <T extends { label: string }>(options: T[]): T[] =>
@@ -36,23 +102,35 @@ const sortOptionsByLabel = <T extends { label: string }>(options: T[]): T[] =>
 /** Extracts the day of month from a 'YYYY-MM-DD' (or ISO) date string. */
 const getDayFromDateString = (dateStr?: string): number | null => {
   if (!dateStr) return null;
-  const parts = dateStr.split('T')[0].split('-');
+  const parts = cleanDateString(dateStr).split('-');
   if (parts.length !== 3) return null;
   const day = parseInt(parts[2], 10);
   return Number.isNaN(day) ? null : day;
 };
 
 /**
- * Autodetects when the first installment is billed: if the purchase day is after
- * the card's closing day, it falls into the next statement.
+ * Autodetects in which month the 1st installment is paid/due based on the card's
+ * closing day and due day:
+ * - Typical card (dueDay < closingDay, e.g. closes 27, due 10 next month):
+ *   buy on 05/12 (<= 27) -> closes 27/12 -> due 10/01 ('1')
+ *   buy on 28/12 (> 27)  -> closes 27/01 -> due 10/02 ('2')
+ * - Same-month due card (dueDay >= closingDay, e.g. closes 10, due 25):
+ *   buy on 05/12 (<= 10) -> closes 10/12 -> due 25/12 ('0')
+ *   buy on 15/12 (> 10)  -> closes 10/01 -> due 25/01 ('1')
  */
-const detectFirstInstallmentTiming = (
+const detectFirstInstallmentOffset = (
   closingDay?: number | null,
+  dueDay?: number | null,
   dateStr?: string
-): FirstInstallmentTiming => {
+): FirstInstallmentOffset => {
   const day = getDayFromDateString(dateStr);
-  if (closingDay && day !== null && day > closingDay) return 'next_month';
-  return 'current_month';
+  if (closingDay && day !== null) {
+    const isDueNextMonth = dueDay !== null && dueDay !== undefined ? dueDay < closingDay : true;
+    const baseOffset = isDueNextMonth ? 1 : 0;
+    const afterClosing = day > closingDay ? 1 : 0;
+    return String(baseOffset + afterClosing) as FirstInstallmentOffset;
+  }
+  return '1';
 };
 
 /** Returns true when the account is a credit card (supports legacy type/tag values). */
@@ -73,13 +151,14 @@ interface FirstInstallmentTimingSelectProps {
   errors: FieldErrors<any>;
   setValue: UseFormSetValue<any>;
   closingDay?: number | null;
+  dueDay?: number | null;
   accountID?: string;
   selectedDate?: string;
 }
 
 /**
- * Selector "¿Cuándo se paga la 1° cuota?". Re-runs the autodetection every time the
- * selected card or the purchase date changes, while still letting the user override it.
+ * Selector "¿En qué mes vence la 1° cuota?". Autodetects the billing month from
+ * the card's closing/due cycle while allowing manual override (e.g. already billed statements).
  */
 const FirstInstallmentTimingSelect = ({
   formId,
@@ -87,22 +166,49 @@ const FirstInstallmentTimingSelect = ({
   errors,
   setValue,
   closingDay,
+  dueDay,
   accountID,
   selectedDate,
 }: FirstInstallmentTimingSelectProps) => {
+  const selectedTiming = (useWatch({ control, name: 'firstInstallmentTiming' }) ||
+    '1') as FirstInstallmentOffset;
+  const lastDetectedRef = useRef<FirstInstallmentOffset | null>(null);
+  const lastAccountRef = useRef<string | undefined>(accountID);
+
   useEffect(() => {
-    setValue('firstInstallmentTiming', detectFirstInstallmentTiming(closingDay, selectedDate));
-  }, [accountID, closingDay, selectedDate, setValue]);
+    const detected = detectFirstInstallmentOffset(closingDay, dueDay, selectedDate);
+    const accountChanged = lastAccountRef.current !== accountID;
+    // Only overwrite when the card changed or the computed billing offset actually shifted
+    if (accountChanged || lastDetectedRef.current !== detected) {
+      lastAccountRef.current = accountID;
+      lastDetectedRef.current = detected;
+      setValue('firstInstallmentTiming', detected);
+    }
+  }, [accountID, closingDay, dueDay, selectedDate, setValue]);
+
+  const options = buildFirstInstallmentOptions(selectedDate);
+  const offsetNum = Number(selectedTiming) || 0;
+  const previewDueDate = selectedDate
+    ? formatDisplayDate(buildInstallmentStartDate(selectedDate, offsetNum, dueDay))
+    : null;
 
   return (
-    <Select
-      formID={formId}
-      name="firstInstallmentTiming"
-      label="¿Cuándo se paga la 1° cuota?"
-      control={control}
-      errors={errors}
-      options={FIRST_INSTALLMENT_TIMING_OPTIONS}
-    />
+    <div className="first-installment-timing-wrapper">
+      <Select
+        formID={formId}
+        name="firstInstallmentTiming"
+        label="¿En qué mes vence la 1° cuota?"
+        control={control}
+        errors={errors}
+        options={options}
+      />
+      {previewDueDate && (
+        <p className="first-installment-hint">
+          El pago quedará registrado con vencimiento el{' '}
+          <strong>{previewDueDate}</strong>.
+        </p>
+      )}
+    </div>
   );
 };
 
@@ -197,11 +303,26 @@ export const TransactionForm = ({
   );
 
   /**
-   * The "first installment timing" selector is only relevant for credit card expenses
-   * paid in installments (or whenever the form is in credit card mode).
+   * All credit card expenses (both 1-payment and multi-installment) are billed on a
+   * statement and created as pending obligations for their due month.
    */
-  const shouldShowTimingSelector = (isCreditCard: boolean, installments: number) =>
-    currentType === 'Expense' && isCreditCard && (creditCardMode || installments > 1);
+  const shouldShowTimingSelector = (isCreditCard: boolean) =>
+    currentType === 'Expense' && isCreditCard;
+
+  const formDefaultValues = useMemo(
+    () => ({
+      accountID: defaultValues?.accountID || '',
+      toAccountID: defaultValues?.toAccountID || '',
+      categoryID: defaultValues?.categoryID || '',
+      entityID: defaultValues?.entityID || '',
+      amount: defaultValues?.amount || '',
+      installments: defaultValues?.installments || 1,
+      date: defaultValues?.date ? cleanDateString(defaultValues.date) : today,
+      description: defaultValues?.description || '',
+      firstInstallmentTiming: '1' as FirstInstallmentOffset,
+    }),
+    [defaultValues, today]
+  );
 
   const handleTabChange = (newType: TransactionType) => {
     if (creditCardMode) return;
@@ -211,18 +332,19 @@ export const TransactionForm = ({
   };
 
   const handleFormSubmit = async (data: any) => {
-    const isCreditCard = creditCardMode || isAccountCreditCard(data.accountID);
+    const selectedAccount = accounts.find((a) => a.id === data.accountID);
+    const isCreditCard = creditCardMode || isCreditCardAccount(selectedAccount);
     const installments =
       currentType === 'Expense' && isCreditCard && data.installments
         ? Number(data.installments)
         : 1;
 
-    // Si la 1° cuota entra en el resumen siguiente, se corre la fecha 1 mes:
-    // el backend genera la Cuota 1 en esa fecha y las siguientes consecutivamente.
-    const startsNextMonth =
-      shouldShowTimingSelector(isCreditCard, installments) &&
-      data.firstInstallmentTiming === 'next_month';
-    const finalDate = startsNextMonth ? addMonthsToDateString(data.date, 1) : data.date;
+    // Shift start date to the selected billing month and align day to card dueDate when set
+    const usesTimingSelector = shouldShowTimingSelector(isCreditCard);
+    const offsetMonths = usesTimingSelector ? Number(data.firstInstallmentTiming) || 0 : 0;
+    const finalDate = usesTimingSelector
+      ? buildInstallmentStartDate(data.date, offsetMonths, selectedAccount?.dueDate ?? null)
+      : data.date;
 
     await onSubmit({
       type: currentType,
@@ -290,22 +412,11 @@ export const TransactionForm = ({
         clearError={clearError}
         clearSuccess={clearSuccess}
         modalId={modalId}
-        defaultValues={{
-          accountID: defaultValues?.accountID || '',
-          toAccountID: defaultValues?.toAccountID || '',
-          categoryID: defaultValues?.categoryID || '',
-          entityID: defaultValues?.entityID || '',
-          amount: defaultValues?.amount || '',
-          installments: defaultValues?.installments || 1,
-          date: defaultValues?.date ? defaultValues.date.split('T')[0] : today,
-          description: defaultValues?.description || '',
-          firstInstallmentTiming: 'current_month' as FirstInstallmentTiming,
-        }}
+        defaultValues={formDefaultValues}
       >
         {({ control, errors, setValue }) => {
           const selectedAccountID = useWatch({ control, name: 'accountID' });
           const selectedDate = useWatch({ control, name: 'date' });
-          const selectedInstallments = Number(useWatch({ control, name: 'installments' })) || 1;
           const selectedAccount = accounts.find((a) => a.id === selectedAccountID);
           const isCreditCard = isAccountCreditCard(selectedAccountID);
           const isCardExpense = currentType === 'Expense' && isCreditCard;
@@ -331,8 +442,12 @@ export const TransactionForm = ({
                 <div className="transaction-card-cycle-info">
                   <span>
                     {[
-                      closingDay ? `Cierre de tarjeta: día ${closingDay} del mes actual` : null,
-                      dueDay ? `Vencimiento: día ${dueDay} del mes siguiente` : null,
+                      closingDay ? `Cierre: día ${closingDay} de cada mes` : null,
+                      dueDay
+                        ? closingDay && dueDay >= closingDay
+                          ? `Vencimiento: día ${dueDay} del mismo mes`
+                          : `Vencimiento: día ${dueDay} del mes siguiente`
+                        : null,
                     ]
                       .filter(Boolean)
                       .join(' • ')}
@@ -390,21 +505,22 @@ export const TransactionForm = ({
               <Input
                 formID={formId}
                 name="date"
-                label="Fecha"
+                label={isCardExpense ? 'Fecha de compra' : 'Fecha'}
                 type="date"
                 control={control}
                 rules={{ required: 'La fecha es obligatoria' }}
                 errors={errors}
               />
 
-              {/* Mes de la 1° cuota (solo compras con tarjeta en cuotas / modo tarjeta) */}
-              {shouldShowTimingSelector(isCreditCard, selectedInstallments) && (
+              {/* Mes de vencimiento de la 1° cuota / pago (todos los egresos con tarjeta) */}
+              {shouldShowTimingSelector(isCreditCard) && (
                 <FirstInstallmentTimingSelect
                   formId={formId}
                   control={control}
                   errors={errors}
                   setValue={setValue}
                   closingDay={closingDay}
+                  dueDay={dueDay}
                   accountID={selectedAccountID}
                   selectedDate={selectedDate}
                 />

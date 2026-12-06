@@ -1,9 +1,13 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { BsPencil, BsCheckLg, BsXLg } from 'react-icons/bs';
 import { Loading, MessageError, MessageSuccess } from '../../../components/ui';
+import { useClear } from '../../../hooks/useClear';
 import { api } from '../../../api/axios';
 import type { Transaction } from '../../../types/transaction.types';
 import type { RecentTransactionItem } from '../../../types/dashboard.types';
-import { closeModal, onModalHidden } from '../../../utils/modal.utils';
+import { closeModal, closeModalAndThen, onModalHidden } from '../../../utils/modal.utils';
+import { cleanDateString } from '../../../utils/date.utils';
+import { useCategories } from '../../categories';
 import './modalTransactionDetails.css';
 
 export type TransactionDetailData = Transaction | RecentTransactionItem;
@@ -12,7 +16,9 @@ interface ModalTransactionDetailsProps {
   id?: string;
   transaction: TransactionDetailData | null;
   onDelete?: (tx: TransactionDetailData) => void;
+  onPay?: (tx: TransactionDetailData) => void;
   onUnpay?: (tx: TransactionDetailData) => Promise<boolean | void> | void;
+  onCategoryUpdated?: (updatedTx?: Transaction) => Promise<void> | void;
   onClose?: () => void;
 }
 
@@ -20,12 +26,40 @@ export const ModalTransactionDetails = ({
   id = 'modal-transaction-details',
   transaction,
   onDelete,
+  onPay,
   onUnpay,
+  onCategoryUpdated,
   onClose,
 }: ModalTransactionDetailsProps) => {
+  const { categories, fetchCategories } = useCategories();
   const [unpayLoading, setUnpayLoading] = useState(false);
   const [unpaySuccess, setUnpaySuccess] = useState<string | null>(null);
   const [unpayError, setUnpayError] = useState<string | null>(null);
+  const [isUnpayClosing, setIsUnpayClosing] = useState(false);
+  const [isTransitioning, setIsTransitioning] = useState(false);
+  const unpayCloseTimerRef = useRef<number | null>(null);
+
+  const clearUnpayTimer = useCallback(() => {
+    if (unpayCloseTimerRef.current !== null) {
+      window.clearTimeout(unpayCloseTimerRef.current);
+      unpayCloseTimerRef.current = null;
+    }
+  }, []);
+
+  // Category quick-edit state
+  const [isEditingCategory, setIsEditingCategory] = useState(false);
+  const [selectedCategoryId, setSelectedCategoryId] = useState('');
+  const [catLoading, setCatLoading] = useState(false);
+  const [catError, setCatError] = useState<string | null>(null);
+  const [catSuccess, setCatSuccess] = useState<string | null>(null);
+
+  const clearCatSuccess = useCallback(() => setCatSuccess(null), []);
+  const clearCatError = useCallback(() => setCatError(null), []);
+  const clearUnpayError = useCallback(() => setUnpayError(null), []);
+
+  useClear({ message: catSuccess, clearMessage: clearCatSuccess, time: 1000 });
+  useClear({ message: catError, clearMessage: clearCatError, time: 3000 });
+  useClear({ message: unpayError, clearMessage: clearUnpayError, time: 5000 });
 
   // Mantenemos los datos en caché para que durante la animación de cierre (fade-out de 300ms)
   // el modal conserve todo su cuerpo visible y no se desmonte antes de tiempo.
@@ -45,14 +79,25 @@ export const ModalTransactionDetails = ({
   }, [onClose]);
 
   useEffect(() => {
+    return () => clearUnpayTimer();
+  }, [clearUnpayTimer]);
+
+  useEffect(() => {
     return onModalHidden(id, () => {
+      clearUnpayTimer();
       setUnpayError(null);
       setUnpaySuccess(null);
       setUnpayLoading(false);
+      setIsUnpayClosing(false);
+      setIsTransitioning(false);
+      setIsEditingCategory(false);
+      setCatError(null);
+      setCatSuccess(null);
+      setCatLoading(false);
       setCachedTransaction(null);
       onCloseRef.current?.();
     });
-  }, [id]);
+  }, [id, clearUnpayTimer]);
 
   const isIncome = activeTransaction?.type === 'Income';
   const isExpense = activeTransaction?.type === 'Expense';
@@ -69,13 +114,13 @@ export const ModalTransactionDetails = ({
   const formatDate = (dateStr?: string) => {
     if (!dateStr) return '-';
     try {
-      const clean = dateStr.split('T')[0];
+      const clean = cleanDateString(dateStr);
       const parts = clean.split('-');
       if (parts.length === 3) {
         const [year, month, day] = parts;
         return `${day}/${month}/${year}`;
       }
-      return dateStr;
+      return clean;
     } catch {
       return dateStr;
     }
@@ -114,16 +159,25 @@ export const ModalTransactionDetails = ({
   const txRecord = (activeTransaction || {}) as ExtendedTransactionDetails;
 
   const recordTime = (() => {
-    if (activeTransaction?.date && activeTransaction.date.includes('T')) {
-      const timePart = activeTransaction.date.split('T')[1];
-      if (timePart && !timePart.startsWith('00:00:00')) {
-        return formatTime(activeTransaction.date);
+    const rawCreated = txRecord.createdAt;
+    const timeStr = rawCreated ? formatTime(rawCreated) : null;
+    if (!timeStr) {
+      if (activeTransaction?.date && activeTransaction.date.includes('T')) {
+        const timePart = activeTransaction.date.split('T')[1];
+        if (timePart && !timePart.startsWith('00:00:00')) {
+          return formatTime(activeTransaction.date);
+        }
       }
+      return null;
     }
-    if (txRecord.createdAt) {
-      return formatTime(txRecord.createdAt);
+
+    const createdDateClean = cleanDateString(rawCreated);
+    const txDateClean = cleanDateString(activeTransaction?.date);
+
+    if (createdDateClean && txDateClean && createdDateClean !== txDateClean) {
+      return `${formatDate(rawCreated)} - ${timeStr}`;
     }
-    return null;
+    return timeStr;
   })();
   const accountName =
     txRecord.account?.name ||
@@ -135,15 +189,71 @@ export const ModalTransactionDetails = ({
   const entityName = txRecord.entity?.name || txRecord.entityName || null;
   const installments = txRecord.installments || null;
 
-  const isInstallmentPurchase = Boolean(
-    (txRecord.installments && txRecord.installments > 1) ||
-    txRecord.installmentGroupId ||
-    txRecord.payingAccountID
-  );
-  const canUnpay = txRecord.status === 'paid' && isInstallmentPurchase;
+  // Both 1-payment and multi-installment credit card expenses use 'pending' / 'paid' status
+  const canPay = Boolean(onPay && txRecord.status === 'pending');
+  const canUnpay = txRecord.status === 'paid';
+  const isBusy = unpayLoading || isUnpayClosing || catLoading || isTransitioning;
+
+  const activeCategories = categories
+    .filter((c) => c.status === 'Active')
+    .sort((a, b) =>
+      (a.name || '').localeCompare(b.name || '', 'es', { sensitivity: 'base' })
+    );
+
+  const currentCategoryId = txRecord.categoryID || txRecord.category?.id || '';
+  const isSelectedCategoryInactive =
+    categories.length > 0 &&
+    Boolean(selectedCategoryId) &&
+    !activeCategories.some((c) => c.id === selectedCategoryId);
+  const isCategoryUnchanged = selectedCategoryId === currentCategoryId;
+
+  const handleStartEditCategory = () => {
+    if (isBusy) return;
+    fetchCategories();
+    setSelectedCategoryId(currentCategoryId);
+    setCatError(null);
+    setCatSuccess(null);
+    setIsEditingCategory(true);
+  };
+
+  const handleCancelEditCategory = () => {
+    setIsEditingCategory(false);
+    setCatError(null);
+  };
+
+  const handleCategoryConfirm = async () => {
+    if (!activeTransaction) return;
+    setCatLoading(true);
+    setCatError(null);
+    setCatSuccess(null);
+    try {
+      const res = await api.patch(`/transactions/${activeTransaction.id}/category`, {
+        categoryID: selectedCategoryId || null,
+      });
+      const updatedTx: Transaction = res.data?.data || res.data;
+      setCachedTransaction((prev) =>
+        prev
+          ? {
+              ...prev,
+              ...updatedTx,
+              categoryID: updatedTx.categoryID,
+              category: updatedTx.category,
+              categoryName: updatedTx.category?.name || null,
+            }
+          : null
+      );
+      setIsEditingCategory(false);
+      setCatSuccess('Categoría actualizada correctamente');
+      await onCategoryUpdated?.(updatedTx);
+    } catch (err: any) {
+      setCatError(err.response?.data?.message || 'Error al actualizar categoría');
+    } finally {
+      setCatLoading(false);
+    }
+  };
 
   const handleUnpayClick = async () => {
-    if (!activeTransaction) return;
+    if (!activeTransaction || isBusy) return;
     setUnpayLoading(true);
     setUnpayError(null);
     setUnpaySuccess(null);
@@ -154,23 +264,40 @@ export const ModalTransactionDetails = ({
         await api.post(`/transactions/${activeTransaction.id}/unpay`);
       }
       setUnpaySuccess('Pago deshecho correctamente');
-      setTimeout(() => {
+      setIsUnpayClosing(true);
+      clearUnpayTimer();
+      unpayCloseTimerRef.current = window.setTimeout(() => {
+        unpayCloseTimerRef.current = null;
         closeModal({ idModal: id });
       }, 1000);
     } catch (err: any) {
       setUnpayError(
         err.response?.data?.message || err.message || 'Error al deshacer el pago'
       );
+      setIsUnpayClosing(false);
     } finally {
       setUnpayLoading(false);
     }
   };
 
+  const handlePayClick = () => {
+    if (!onPay || !activeTransaction || isBusy || isEditingCategory) return;
+    setIsTransitioning(true);
+    const txSnapshot = activeTransaction;
+    closeModalAndThen(id, () => {
+      setIsTransitioning(false);
+      onPay(txSnapshot);
+    });
+  };
+
   const handleDeleteClick = () => {
-    closeModal({ idModal: id });
-    if (onDelete && activeTransaction) {
-      setTimeout(() => onDelete(activeTransaction), 150);
-    }
+    if (!onDelete || !activeTransaction || isBusy || isEditingCategory) return;
+    setIsTransitioning(true);
+    const txSnapshot = activeTransaction;
+    closeModalAndThen(id, () => {
+      setIsTransitioning(false);
+      onDelete(txSnapshot);
+    });
   };
 
   const typeLabel = isIncome ? 'Ingreso' : isExpense ? 'Egreso' : 'Transferencia';
@@ -196,7 +323,7 @@ export const ModalTransactionDetails = ({
               className="btn-close"
               data-bs-dismiss="modal"
               aria-label="Cerrar"
-              disabled={unpayLoading}
+              disabled={isBusy}
             />
           </div>
 
@@ -241,11 +368,84 @@ export const ModalTransactionDetails = ({
                     </strong>
                   </div>
 
-                  {categoryName && (
-                    <div className="d-flex justify-content-between py-1 border-bottom">
+                  {!isTransfer && (
+                    <div className="d-flex justify-content-between py-1 border-bottom align-items-center">
                       <span className="text-muted">Categoría:</span>
-                      <strong className="text-dark">{categoryName}</strong>
+                      {isEditingCategory ? (
+                        <div className="d-flex align-items-center gap-1">
+                          <select
+                            className="form-select form-select-sm"
+                            style={{ minWidth: '150px', fontSize: '0.85rem' }}
+                            value={selectedCategoryId}
+                            onChange={(e) => setSelectedCategoryId(e.target.value)}
+                            disabled={catLoading}
+                          >
+                            <option value="">Sin categoría</option>
+                            {categories.length === 0 && currentCategoryId && categoryName && (
+                              <option value={currentCategoryId} disabled>
+                                {categoryName}
+                              </option>
+                            )}
+                            {isSelectedCategoryInactive && currentCategoryId && (
+                              <option value={currentCategoryId} disabled>
+                                {categoryName || 'Categoría actual'} (Inactiva)
+                              </option>
+                            )}
+                            {activeCategories.map((c) => (
+                              <option key={c.id} value={c.id}>
+                                {c.name}
+                              </option>
+                            ))}
+                          </select>
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-success d-flex align-items-center p-1"
+                            onClick={handleCategoryConfirm}
+                            disabled={catLoading || isSelectedCategoryInactive || isCategoryUnchanged}
+                            title="Guardar categoría"
+                          >
+                            <BsCheckLg size={13} />
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-outline-secondary d-flex align-items-center p-1"
+                            onClick={handleCancelEditCategory}
+                            disabled={catLoading}
+                            title="Cancelar edición"
+                          >
+                            <BsXLg size={13} />
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="d-flex align-items-center gap-2">
+                          <strong className="text-dark">
+                            {categoryName || 'Sin categoría'}
+                          </strong>
+                          <button
+                            type="button"
+                            className="btn btn-sm btn-link text-muted p-0 d-flex align-items-center"
+                            onClick={handleStartEditCategory}
+                            disabled={isBusy}
+                            title="Editar categoría"
+                            style={{ textDecoration: 'none' }}
+                          >
+                            <BsPencil size={13} />
+                          </button>
+                        </div>
+                      )}
                     </div>
+                  )}
+
+                  {catLoading && (
+                    <div className="d-flex justify-content-center py-1">
+                      <Loading />
+                    </div>
+                  )}
+                  {catSuccess && !catLoading && (
+                    <MessageSuccess message={catSuccess} className="py-1 my-1" />
+                  )}
+                  {catError && !catLoading && (
+                    <MessageError message={catError} className="py-1 my-1" />
                   )}
 
                   {entityName && (
@@ -306,14 +506,25 @@ export const ModalTransactionDetails = ({
                 </div>
               </div>
 
-              {(canUnpay || onDelete) && (
+              {(canPay || canUnpay || onDelete) && (
                 <div className="modal-footer d-flex justify-content-end gap-2">
+                  {canPay && (
+                    <button
+                      type="button"
+                      className="btn-modal-pay-installment"
+                      onClick={handlePayClick}
+                      disabled={isBusy || isEditingCategory}
+                    >
+                      Pagar cuota
+                    </button>
+                  )}
+
                   {canUnpay && (
                     <button
                       type="button"
                       className="btn btn-secondary"
                       onClick={handleUnpayClick}
-                      disabled={unpayLoading}
+                      disabled={isBusy || isEditingCategory}
                     >
                       Deshacer Pago
                     </button>
@@ -324,7 +535,7 @@ export const ModalTransactionDetails = ({
                       type="button"
                       className="btn btn-danger"
                       onClick={handleDeleteClick}
-                      disabled={unpayLoading}
+                      disabled={isBusy || isEditingCategory}
                     >
                       Eliminar transacción
                     </button>

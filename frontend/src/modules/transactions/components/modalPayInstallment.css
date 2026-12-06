@@ -1,0 +1,46 @@
+/* Shared styles for ModalPayInstallment */
+.pay-installment-summary-card {
+  background-color: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 0.85rem;
+  padding: 1rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+
+.pay-summary-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem;
+  font-size: 0.875rem;
+}
+
+.pay-summary-label {
+  color: #64748b;
+  font-weight: 500;
+  flex-shrink: 0;
+}
+
+.pay-summary-value {
+  color: #1e293b;
+  font-weight: 600;
+  text-align: right;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 75%;
+}
+
+.pay-summary-total {
+  border-top: 1px dashed #cbd5e1;
+  padding-top: 0.65rem;
+  margin-top: 0.25rem;
+}
+
+.pay-summary-amount {
+  font-size: 1.25rem;
+  font-weight: 800;
+  color: #1e293b;
+}

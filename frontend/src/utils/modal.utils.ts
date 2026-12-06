@@ -41,3 +41,24 @@ export const closeModal = ({ idModal }: CloseModalProps) => {
     modal.hide();
   }
 };
+
+/**
+ * Closes a Bootstrap modal and invokes `onHiddenCallback` strictly after Bootstrap's
+ * `hidden.bs.modal` transition finishes (preventing backdrop & body.modal-open races
+ * when chaining one modal immediately into another).
+ */
+export const closeModalAndThen = (idModal: string, onHiddenCallback: () => void) => {
+  const modalEl = document.getElementById(idModal);
+  if (!modalEl || !modalEl.classList.contains('show')) {
+    onHiddenCallback();
+    return;
+  }
+
+  const handleHidden = () => {
+    onHiddenCallback();
+  };
+
+  modalEl.addEventListener('hidden.bs.modal', handleHidden, { once: true });
+  const modal = Modal.getOrCreateInstance(modalEl);
+  modal.hide();
+};
