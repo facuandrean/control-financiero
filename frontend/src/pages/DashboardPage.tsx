@@ -18,7 +18,7 @@ import {
 import { MainLayout } from '../components/layout/mainLayout/MainLayout';
 import { BodyHeader, BodyContent } from '../components/layout';
 import { ModalPost } from '../components/layout/modal/ModalPost';
-import { Loading, MessageError, MessageSuccess } from '../components/ui';
+import { Loading } from '../components/ui';
 import { useIsMobile } from '../hooks';
 import { useAuthStore } from '../store';
 import { openModal, closeModal } from '../utils/modal.utils';
@@ -29,8 +29,10 @@ import { useAccounts } from '../modules/accounts';
 import {
   TransactionForm,
   ModalTransactionDetails,
+  ModalPayInstallment,
   useTransactions,
   type TransactionDetailData,
+  type PayInstallmentTarget,
 } from '../modules/transactions';
 import { DebtForm, useDebts } from '../modules/debts';
 import type { CreateTransactionDTO } from '../types/transaction.types';
@@ -50,6 +52,10 @@ const CATEGORY_COLORS = [
   '#8b5cf6',
   '#10b981',
 ];
+
+const DEFAULT_INCOME_VALUES = { type: 'Income' as const };
+const DEFAULT_EXPENSE_VALUES = { type: 'Expense' as const };
+const DEFAULT_TRANSFER_VALUES = { type: 'Transfer' as const };
 
 export const DashboardPage = ({ section }: DashboardPageProps) => {
   const user = useAuthStore((state) => state.user);
@@ -97,15 +103,7 @@ export const DashboardPage = ({ section }: DashboardPageProps) => {
 
   // Installment payment state
   const [selectedInstallmentToPay, setSelectedInstallmentToPay] =
-    useState<PendingInstallmentItem | null>(null);
-  const [payAccountId, setPayAccountId] = useState<string>('');
-  const [payLoading, setPayLoading] = useState(false);
-  const [payError, setPayError] = useState<string | null>(null);
-  const [paySuccess, setPaySuccess] = useState<string | null>(null);
-  const [isPaySuccessClosing, setIsPaySuccessClosing] = useState(false);
-
-  const clearPayError = () => setPayError(null);
-  const clearPaySuccess = () => setPaySuccess(null);
+    useState<PayInstallmentTarget | null>(null);
 
   const loadData = useCallback(() => {
     fetchSummary(selectedMonth, selectedYear);
@@ -253,46 +251,15 @@ export const DashboardPage = ({ section }: DashboardPageProps) => {
   };
 
   const handleOpenPayModal = (installment: PendingInstallmentItem) => {
-    setSelectedInstallmentToPay(installment);
-    clearPayError();
-    clearPaySuccess();
-    const eligible = accounts.filter(
-      (acc) => acc.status === 'Active' && acc.id !== installment.accountID
-    );
-    setPayAccountId(eligible.length > 0 ? eligible[0].id : '');
+    setSelectedInstallmentToPay({
+      id: installment.id,
+      description: installment.description,
+      cardName: installment.cardName,
+      date: installment.date,
+      amount: installment.amount,
+      accountID: installment.accountID,
+    });
     openModal({ idModal: 'pay-installment-modal' });
-  };
-
-  const handlePayInstallmentSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!selectedInstallmentToPay || !payAccountId) {
-      setPayError('Por favor selecciona una cuenta para realizar el pago');
-      return;
-    }
-
-    setPayLoading(true);
-    setPayError(null);
-    setPaySuccess(null);
-    try {
-      await api.post(`/transactions/${selectedInstallmentToPay.id}/pay`, {
-        accountID: payAccountId,
-        accountId: payAccountId,
-      });
-      setPaySuccess('¡Cuota pagada correctamente!');
-      setIsPaySuccessClosing(true);
-      await fetchSummary(selectedMonth, selectedYear);
-      await fetchAccounts();
-      setTimeout(() => {
-        closeModal({ idModal: 'pay-installment-modal' });
-        setIsPaySuccessClosing(false);
-      }, 1000);
-    } catch (err: any) {
-      const msg =
-        err.response?.data?.message || 'Error al procesar el pago de la cuota';
-      setPayError(msg);
-    } finally {
-      setPayLoading(false);
-    }
   };
 
   const monthlyBalance = summary?.monthlyBalance ?? 0;
@@ -337,6 +304,38 @@ export const DashboardPage = ({ section }: DashboardPageProps) => {
     return Array.from(groupsMap.values());
   }, [summary?.pendingInstallments]);
 
+  // Filtro de tarjeta para cuotas pendientes
+  const [selectedPendingCardId, setSelectedPendingCardId] = useState<string>('all');
+
+  useEffect(() => {
+    setSelectedPendingCardId('all');
+  }, [selectedMonth, selectedYear]);
+
+  useEffect(() => {
+    if (
+      selectedPendingCardId !== 'all' &&
+      !groupedInstallmentsByCard.some((g) => g.accountID === selectedPendingCardId)
+    ) {
+      setSelectedPendingCardId('all');
+    }
+  }, [groupedInstallmentsByCard, selectedPendingCardId]);
+
+  const filteredGroupedInstallments = useMemo(() => {
+    if (selectedPendingCardId === 'all') {
+      return groupedInstallmentsByCard;
+    }
+    return groupedInstallmentsByCard.filter(
+      (g) => g.accountID === selectedPendingCardId
+    );
+  }, [groupedInstallmentsByCard, selectedPendingCardId]);
+
+  const filteredInstallmentsCount = useMemo(() => {
+    return filteredGroupedInstallments.reduce(
+      (acc, g) => acc + g.installments.length,
+      0
+    );
+  }, [filteredGroupedInstallments]);
+
   return (
     <MainLayout
       section={section}
@@ -363,18 +362,53 @@ export const DashboardPage = ({ section }: DashboardPageProps) => {
           <div className="dashboard-pending-installments-section">
             <div className="dashboard-pending-header">
               <div className="dashboard-pending-title-wrapper">
-                <div>
-                  <h2 className="dashboard-pending-title">Cuotas pendientes este mes</h2>
-                </div>
+                <h2 className="dashboard-pending-title">Cuotas pendientes este mes</h2>
               </div>
-              <span className="dashboard-pending-count-badge">
-                {summary?.pendingInstallments?.length ?? 0}{' '}
-                {(summary?.pendingInstallments?.length ?? 0) === 1 ? 'cuota' : 'cuotas'}
-              </span>
+              <div className="dashboard-pending-header-controls">
+                <select
+                  className="dashboard-pending-card-filter"
+                  value={selectedPendingCardId}
+                  onChange={(e) => setSelectedPendingCardId(e.target.value)}
+                  aria-label="Filtrar por tarjeta de crédito"
+                >
+                  <option value="all">
+                    Todas las tarjetas ({groupedInstallmentsByCard.length})
+                  </option>
+                  {[...groupedInstallmentsByCard]
+                    .sort((a, b) => {
+                      const labelA = a.bankName
+                        ? `${a.bankName} - ${a.cardName}`
+                        : a.cardName;
+                      const labelB = b.bankName
+                        ? `${b.bankName} - ${b.cardName}`
+                        : b.cardName;
+                      return labelA.localeCompare(labelB, 'es', {
+                        sensitivity: 'base',
+                      });
+                    })
+                    .map((cardGroup) => {
+                      const label = cardGroup.bankName
+                        ? `${cardGroup.bankName} - ${cardGroup.cardName}`
+                        : cardGroup.cardName;
+                      return (
+                        <option
+                          key={cardGroup.accountID}
+                          value={cardGroup.accountID}
+                        >
+                          {label} ({cardGroup.installments.length})
+                        </option>
+                      );
+                    })}
+                </select>
+                <span className="dashboard-pending-count-badge">
+                  {filteredInstallmentsCount}{' '}
+                  {filteredInstallmentsCount === 1 ? 'cuota' : 'cuotas'}
+                </span>
+              </div>
             </div>
 
             <div className="dashboard-pending-cards-container">
-              {groupedInstallmentsByCard.map((cardGroup) => (
+              {filteredGroupedInstallments.map((cardGroup) => (
                 <div key={cardGroup.accountID} className="dashboard-card-installments-group">
                   <div className="dashboard-card-installments-header">
                     <div className="dashboard-card-info-main">
@@ -389,8 +423,12 @@ export const DashboardPage = ({ section }: DashboardPageProps) => {
                       {(cardGroup.closingDay || cardGroup.dueDate) && (
                         <div className="dashboard-card-cycle-dates">
                           {[
-                            cardGroup.closingDay ? `Cierra el día ${cardGroup.closingDay}` : null,
-                            cardGroup.dueDate ? `Vence el día ${cardGroup.dueDate}` : null,
+                            cardGroup.closingDay ? `Cierra el día ${cardGroup.closingDay} de este mes` : null,
+                            cardGroup.dueDate
+                              ? cardGroup.closingDay && cardGroup.dueDate >= cardGroup.closingDay
+                                ? `Vence el día ${cardGroup.dueDate} del mismo mes`
+                                : `Vence el día ${cardGroup.dueDate} del mes siguiente`
+                              : null,
                           ]
                             .filter(Boolean)
                             .join(' • ')}
@@ -463,7 +501,9 @@ export const DashboardPage = ({ section }: DashboardPageProps) => {
         )}
 
         {/* A. ATAJOS RÁPIDOS */}
-        <div className="dashboard-quick-actions">
+        <div className="dashboard-quick-actions-section">
+          <h2 className="dashboard-quick-actions-heading">Acciones rápidas...</h2>
+          <div className="dashboard-quick-actions">
           <button
             type="button"
             className="quick-action-btn quick-action-income"
@@ -539,6 +579,7 @@ export const DashboardPage = ({ section }: DashboardPageProps) => {
             </div>
           </button>
         </div>
+      </div>
 
         {/* B. FILTRO GLOBAL TEMPORAL */}
         <div className="dashboard-filter-bar">
@@ -847,7 +888,7 @@ export const DashboardPage = ({ section }: DashboardPageProps) => {
           successMessage={txSuccess}
           clearError={clearTxError}
           clearSuccess={clearTxSuccess}
-          defaultValues={{ type: 'Income' }}
+          defaultValues={DEFAULT_INCOME_VALUES}
           modalId="dashboard-income-modal"
           formId="dashboard-income-form"
         />
@@ -873,7 +914,7 @@ export const DashboardPage = ({ section }: DashboardPageProps) => {
           successMessage={txSuccess}
           clearError={clearTxError}
           clearSuccess={clearTxSuccess}
-          defaultValues={{ type: 'Expense' }}
+          defaultValues={DEFAULT_EXPENSE_VALUES}
           modalId="dashboard-expense-modal"
           formId="dashboard-expense-form"
         />
@@ -899,7 +940,7 @@ export const DashboardPage = ({ section }: DashboardPageProps) => {
           successMessage={txSuccess}
           clearError={clearTxError}
           clearSuccess={clearTxSuccess}
-          defaultValues={{ type: 'Expense' }}
+          defaultValues={DEFAULT_EXPENSE_VALUES}
           modalId="dashboard-card-modal"
           formId="dashboard-card-form"
           creditCardMode={true}
@@ -926,7 +967,7 @@ export const DashboardPage = ({ section }: DashboardPageProps) => {
           successMessage={txSuccess}
           clearError={clearTxError}
           clearSuccess={clearTxSuccess}
-          defaultValues={{ type: 'Transfer' }}
+          defaultValues={DEFAULT_TRANSFER_VALUES}
           modalId="dashboard-transfer-modal"
           formId="dashboard-transfer-form"
         />
@@ -957,115 +998,41 @@ export const DashboardPage = ({ section }: DashboardPageProps) => {
       </ModalPost>
 
       {/* MODAL PAGO DE CUOTA */}
-      <ModalPost
-        title="Pagar Cuota"
+      <ModalPayInstallment
         id="pay-installment-modal"
         formId="pay-installment-form"
-        loading={payLoading || isPaySuccessClosing}
-        clearError={clearPayError}
-        clearSuccess={clearPaySuccess}
-        onHidden={() => {
-          setSelectedInstallmentToPay(null);
-          setPayAccountId('');
-          clearPayError();
-          clearPaySuccess();
+        installment={selectedInstallmentToPay}
+        accounts={accounts}
+        onSuccess={async () => {
+          await fetchSummary(selectedMonth, selectedYear);
+          await fetchAccounts();
         }}
-        buttonSubmit={{
-          label: 'Confirmar pago',
-          labelLoading: 'Pagando...',
-          className: 'btn-submit-post',
-          disabled: !payAccountId || payLoading || isPaySuccessClosing,
-          onClick: () => { },
-        }}
-      >
-        {selectedInstallmentToPay && (
-          <form id="pay-installment-form" onSubmit={handlePayInstallmentSubmit}>
-            <div className="pay-installment-summary-card">
-              <div className="pay-summary-row">
-                <span className="pay-summary-label">Concepto</span>
-                <span className="pay-summary-value text-dark fw-bold">
-                  {selectedInstallmentToPay.description}
-                </span>
-              </div>
-              <div className="pay-summary-row">
-                <span className="pay-summary-label">Tarjeta a pagar</span>
-                <span className="pay-summary-value">
-                  {selectedInstallmentToPay.cardName}
-                </span>
-              </div>
-              <div className="pay-summary-row">
-                <span className="pay-summary-label">Fecha de vencimiento</span>
-                <span className="pay-summary-value">
-                  {formatDate(selectedInstallmentToPay.date)}
-                </span>
-              </div>
-              <div className="pay-summary-row pay-summary-total">
-                <span className="pay-summary-label">Monto de la cuota</span>
-                <span className="pay-summary-amount">
-                  {formatCurrency(selectedInstallmentToPay.amount)}
-                </span>
-              </div>
-            </div>
-
-            <div className="mt-3">
-              <label
-                htmlFor="pay-account-select"
-                className="form-label fw-bold"
-                style={{ fontSize: '0.875rem' }}
-              >
-                Cuenta de origen (desde dónde se paga)
-              </label>
-              <select
-                id="pay-account-select"
-                className="form-select"
-                value={payAccountId}
-                onChange={(e) => {
-                  setPayAccountId(e.target.value);
-                  clearPayError();
-                }}
-                disabled={payLoading || isPaySuccessClosing}
-                required
-              >
-                <option value="">Selecciona una cuenta...</option>
-                {accounts
-                  .filter(
-                    (acc) =>
-                      acc.status === 'Active' &&
-                      acc.id !== selectedInstallmentToPay.accountID
-                  )
-                  .sort((a, b) =>
-                    (a.name || '').localeCompare(b.name || '', 'es', { sensitivity: 'base' })
-                  )
-                  .map((acc) => (
-                    <option key={acc.id} value={acc.id}>
-                      {acc.name} ({acc.bank || acc.type}) - Saldo: {formatCurrency(acc.amount ?? 0)}
-                    </option>
-                  ))}
-              </select>
-            </div>
-
-            {payLoading && (
-              <div className="d-flex justify-content-center mt-3">
-                <Loading />
-              </div>
-            )}
-
-            {paySuccess && !payLoading && (
-              <MessageSuccess message={paySuccess} className="mt-3" />
-            )}
-
-            {payError && !payLoading && (
-              <MessageError message={payError} className="mt-3" />
-            )}
-          </form>
-        )}
-      </ModalPost>
+        onHidden={() => setSelectedInstallmentToPay(null)}
+      />
 
       {/* MODAL DETALLES DE TRANSACCIÓN */}
       <ModalTransactionDetails
         id="dashboard-tx-details-modal"
         transaction={selectedTxDetails}
         onClose={() => setSelectedTxDetails(null)}
+        onPay={(tx) => {
+          const txAny = tx as any;
+          setSelectedInstallmentToPay({
+            id: tx.id,
+            description: tx.description || 'Cuota pendiente',
+            cardName: txAny.account?.name || txAny.accountName || 'Tarjeta de Crédito',
+            date: tx.date,
+            amount: tx.amount,
+            accountID: txAny.accountID,
+          });
+          openModal({ idModal: 'pay-installment-modal' });
+        }}
+        onCategoryUpdated={async (updatedTx) => {
+          if (updatedTx) {
+            setSelectedTxDetails(updatedTx as TransactionDetailData);
+          }
+          await fetchSummary(selectedMonth, selectedYear);
+        }}
         onUnpay={async (tx) => {
           await api.post(`/transactions/${tx.id}/unpay`);
           await fetchSummary(selectedMonth, selectedYear);
