@@ -13,6 +13,8 @@ import {
   BsPieChart,
   BsClockHistory,
   BsArrowRightShort,
+  BsArrowClockwise,
+  BsExclamationTriangle,
 } from 'react-icons/bs';
 
 import { MainLayout } from '../components/layout/mainLayout/MainLayout';
@@ -77,7 +79,12 @@ export const DashboardPage = ({ section }: DashboardPageProps) => {
     now.getFullYear().toString()
   );
 
-  const { summary, loading: summaryLoading, fetchSummary } = useDashboard();
+  const {
+    summary,
+    loading: summaryLoading,
+    error: summaryError,
+    fetchSummary,
+  } = useDashboard();
 
   // Transactions module integration
   const {
@@ -430,6 +437,9 @@ export const DashboardPage = ({ section }: DashboardPageProps) => {
     return cardCount + debtCount;
   }, [filteredGroupedInstallments, filteredGroupedDebtInstallments]);
 
+  const isInitialLoading = !summary && !summaryError;
+  const isRefreshing = summaryLoading && Boolean(summary);
+
   return (
     <MainLayout
       section={section}
@@ -450,10 +460,50 @@ export const DashboardPage = ({ section }: DashboardPageProps) => {
       />
 
       <div className="dashboard-page-container">
+        {isRefreshing && (
+          <div
+            className="dashboard-top-progress-bar"
+            role="status"
+            aria-label="Actualizando resumen financiero"
+          >
+            <div className="dashboard-top-progress-indicator" />
+          </div>
+        )}
+
+        {isInitialLoading ? (
+          <div className="dashboard-initial-loading-state" role="status" aria-live="polite">
+            <Loading />
+            <p className="dashboard-initial-loading-text">
+              Cargando resumen financiero...
+            </p>
+          </div>
+        ) : !summary && summaryError ? (
+          <div className="dashboard-fetch-error-state" role="alert">
+            <div className="dashboard-fetch-error-content">
+              <BsExclamationTriangle size={20} className="dashboard-fetch-error-icon" />
+              <div className="dashboard-fetch-error-text">
+                <strong>No se pudo cargar el resumen financiero</strong>
+                <span>{summaryError}</span>
+              </div>
+            </div>
+            <button
+              type="button"
+              className="btn-retry-dashboard"
+              onClick={loadSummary}
+              disabled={summaryLoading}
+            >
+              <BsArrowClockwise size={15} />
+              {summaryLoading ? 'Reintentando...' : 'Reintentar'}
+            </button>
+          </div>
+        ) : (
+        <>
 
         {/* SECCIÓN CONDICIONAL: CUOTAS PENDIENTES ESTE MES (TARJETAS + DEUDAS/COBROS) */}
         {totalPendingSourcesCount > 0 && (
-          <div className="dashboard-pending-installments-section">
+          <div
+            className={`dashboard-pending-installments-section ${isRefreshing ? 'dashboard-section-refreshing' : ''}`}
+          >
             <div className="dashboard-pending-header">
               <div className="dashboard-pending-title-wrapper">
                 <h2 className="dashboard-pending-title">Cuotas pendientes este mes</h2>
@@ -833,10 +883,21 @@ export const DashboardPage = ({ section }: DashboardPageProps) => {
               Mes actual
             </button>
           )}
+          {isRefreshing && (
+            <span className="dashboard-updating-pill" role="status" aria-live="polite">
+              <span
+                className="spinner-border spinner-border-sm"
+                aria-hidden="true"
+              />
+              Actualizando...
+            </span>
+          )}
         </div>
 
         {/* C. TARJETAS DE MÉTRICAS (BODYCONTENT CON 4 CARDS) */}
-        <BodyContent className="dashboard-metrics-wrapper">
+        <BodyContent
+          className={`dashboard-metrics-wrapper ${isRefreshing ? 'dashboard-section-refreshing' : ''}`}
+        >
           {/* Card 1: Ingresos del Mes */}
           <div className="dashboard-metric-card metric-income">
             <div className="dashboard-metric-header">
@@ -910,7 +971,9 @@ export const DashboardPage = ({ section }: DashboardPageProps) => {
         </BodyContent>
 
         {/* D. INSIGHTS (PARTE INFERIOR - 2 COLUMNAS) */}
-        <div className="dashboard-insights-grid">
+        <div
+          className={`dashboard-insights-grid ${isRefreshing ? 'dashboard-section-refreshing' : ''}`}
+        >
           {/* Izquierda: Gastos por Categoría */}
           <div className="dashboard-insight-card">
             <div className="dashboard-insight-header">
@@ -1080,6 +1143,8 @@ export const DashboardPage = ({ section }: DashboardPageProps) => {
             )}
           </div>
         </div>
+        </>
+        )}
       </div>
 
       {/* 1. MODAL NUEVO INGRESO */}
@@ -1200,6 +1265,7 @@ export const DashboardPage = ({ section }: DashboardPageProps) => {
       >
         <DebtForm
           debts={debts}
+          accounts={accounts}
           onSubmit={handleDebtSubmit}
           loading={debtLoading}
           errorMessage={debtError}
