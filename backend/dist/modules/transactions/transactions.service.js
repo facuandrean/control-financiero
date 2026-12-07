@@ -64,6 +64,74 @@ const getTodayDateStr = () => {
     const d = String(argDate.getDate()).padStart(2, "0");
     return `${y}-${m}-${d}`;
 };
+const cleanupLinkedDebtMovement = async (tx, linked) => {
+    if (linked.type === "PAYMENT") {
+        await tx
+            .update(debts_schema_1.debtInstallments)
+            .set({
+            status: "pending",
+            paymentMovementID: null,
+            updatedAt: (0, drizzle_orm_1.sql) `datetime('now', '-3 hours')`,
+        })
+            .where((0, drizzle_orm_1.eq)(debts_schema_1.debtInstallments.paymentMovementID, linked.id));
+    }
+    else if (linked.type === "CHARGE") {
+        const linkedInstallments = await tx
+            .select()
+            .from(debts_schema_1.debtInstallments)
+            .where((0, drizzle_orm_1.eq)(debts_schema_1.debtInstallments.chargeMovementID, linked.id))
+            .all();
+        for (const inst of linkedInstallments) {
+            if (inst.paymentMovementID) {
+                const payMovement = await tx
+                    .select()
+                    .from(debts_schema_1.debtMovements)
+                    .where((0, drizzle_orm_1.eq)(debts_schema_1.debtMovements.id, inst.paymentMovementID))
+                    .get();
+                if (payMovement) {
+                    if (payMovement.transactionID) {
+                        const payTx = await tx
+                            .select()
+                            .from(transactions_schema_1.transactions)
+                            .where((0, drizzle_orm_1.eq)(transactions_schema_1.transactions.id, payMovement.transactionID))
+                            .get();
+                        if (payTx) {
+                            const payAcc = await tx
+                                .select()
+                                .from(accounts_schema_1.accounts)
+                                .where((0, drizzle_orm_1.eq)(accounts_schema_1.accounts.id, payTx.accountID))
+                                .get();
+                            if (payAcc) {
+                                const isCard = isCreditCard(payAcc.type, payAcc.tag);
+                                const restoredBalance = isCard
+                                    ? payTx.type === "Expense"
+                                        ? (payAcc.amount ?? 0) - payTx.amount
+                                        : (payAcc.amount ?? 0) + payTx.amount
+                                    : payTx.type === "Expense"
+                                        ? (payAcc.amount ?? 0) + payTx.amount
+                                        : (payAcc.amount ?? 0) - payTx.amount;
+                                await tx
+                                    .update(accounts_schema_1.accounts)
+                                    .set({
+                                    amount: restoredBalance,
+                                    updatedAt: (0, drizzle_orm_1.sql) `datetime('now', '-3 hours')`,
+                                })
+                                    .where((0, drizzle_orm_1.eq)(accounts_schema_1.accounts.id, payAcc.id));
+                            }
+                            await tx.delete(transactions_schema_1.transactions).where((0, drizzle_orm_1.eq)(transactions_schema_1.transactions.id, payTx.id));
+                        }
+                    }
+                    await tx.delete(debts_schema_1.debtMovements).where((0, drizzle_orm_1.eq)(debts_schema_1.debtMovements.id, payMovement.id));
+                }
+            }
+        }
+        if (linkedInstallments.length > 0) {
+            await tx
+                .delete(debts_schema_1.debtInstallments)
+                .where((0, drizzle_orm_1.eq)(debts_schema_1.debtInstallments.chargeMovementID, linked.id));
+        }
+    }
+};
 exports.transactionService = {
     getAllTransactions: async (userID, filters) => {
         const conditions = [(0, drizzle_orm_1.eq)(transactions_schema_1.transactions.userID, userID)];
@@ -680,6 +748,7 @@ exports.transactionService = {
                         .where((0, drizzle_orm_1.inArray)(debts_schema_1.debtMovements.transactionID, groupTxIds))
                         .all();
                     for (const linked of linkedMovements) {
+                        await cleanupLinkedDebtMovement(tx, linked);
                         await tx
                             .delete(debts_schema_1.debtMovements)
                             .where((0, drizzle_orm_1.eq)(debts_schema_1.debtMovements.id, linked.id));
@@ -817,6 +886,7 @@ exports.transactionService = {
                 .where((0, drizzle_orm_1.eq)(debts_schema_1.debtMovements.transactionID, id))
                 .all();
             for (const linked of linkedMovements) {
+                await cleanupLinkedDebtMovement(tx, linked);
                 await tx
                     .delete(debts_schema_1.debtMovements)
                     .where((0, drizzle_orm_1.eq)(debts_schema_1.debtMovements.id, linked.id));

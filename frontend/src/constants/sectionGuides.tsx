@@ -264,12 +264,17 @@ export const SECTION_GUIDES: Record<string, SectionGuide> = {
         <div style={cardStyle}>
           <div style={cardTitleStyle}>
             <BsJournalText color="#7a96b4" size={16} />
-            <span>Libreta Detallada de Movimientos</span>
+            <span>Libreta Detallada y Planes de Cuotas</span>
           </div>
           <p style={textStyle}>
             Al tocar una tarjeta ingresás a su <strong>Libreta detallada</strong>.
-            El primer registro corresponde a la <strong>Deuda inicial</strong>,
-            cuyo monto podés corregir en cualquier momento tocando el ícono de edición.
+            El primer registro muestra el motivo y monto de la{' '}
+            <strong>Deuda inicial</strong> (editable desde el ícono de lápiz). Si
+            dividís una deuda o un cargo en <strong>cuotas</strong> (por ejemplo,
+            una compra con la tarjeta de un familiar o un cobro financiado), la
+            deuda total se refleja al instante y cada cuota mensual aparece en el{' '}
+            <strong>Inicio</strong> y en la libreta para pagarla o cobrarla mes a
+            mes.
           </p>
         </div>
 

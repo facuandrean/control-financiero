@@ -3,8 +3,20 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.createDebtPaymentSchema = exports.updateMovementSchema = exports.createMovementSchema = exports.updateDebtSchema = exports.createDebtSchema = void 0;
+exports.createDebtPaymentSchema = exports.updateMovementSchema = exports.payDebtInstallmentSchema = exports.createMovementSchema = exports.updateDebtSchema = exports.createDebtSchema = void 0;
 const zod_1 = __importDefault(require("zod"));
+const optionalUuid = zod_1.default
+    .string()
+    .uuid("ID de cuenta inválido")
+    .optional()
+    .nullable()
+    .or(zod_1.default.literal("").transform(() => undefined));
+const optionalDate = zod_1.default
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, "La fecha debe tener formato YYYY-MM-DD")
+    .optional()
+    .nullable()
+    .or(zod_1.default.literal("").transform(() => undefined));
 exports.createDebtSchema = zod_1.default.object({
     entityID: zod_1.default.string().uuid("ID de entidad inválido"),
     type: zod_1.default.enum(["Payable", "Receivable"], { message: "El tipo debe ser Payable o Receivable" }),
@@ -15,6 +27,14 @@ exports.createDebtSchema = zod_1.default.object({
         .max(1000000000, "El monto no puede superar 1.000.000.000")
         .optional()
         .default(0),
+    description: zod_1.default
+        .string()
+        .max(255, "Máximo 255 caracteres")
+        .optional()
+        .nullable()
+        .transform((v) => (v && v.trim() !== "" ? v.trim() : null)),
+    installments: zod_1.default.number().int().min(1).max(72).optional().default(1),
+    firstDueDate: optionalDate,
 });
 exports.updateDebtSchema = zod_1.default.object({
     status: zod_1.default.enum(["Pending", "Settled"], { message: "Estado inválido" }).optional(),
@@ -24,6 +44,12 @@ exports.updateDebtSchema = zod_1.default.object({
         .min(0, "El monto inicial debe ser 0 o mayor")
         .max(1000000000, "El monto no puede superar 1.000.000.000")
         .optional(),
+    description: zod_1.default
+        .string()
+        .max(255, "Máximo 255 caracteres")
+        .optional()
+        .nullable()
+        .transform((v) => (v === undefined ? undefined : v && v.trim() !== "" ? v.trim() : null)),
 });
 exports.createMovementSchema = zod_1.default.object({
     type: zod_1.default.enum(["CHARGE", "PAYMENT"], { message: "El tipo debe ser CHARGE o PAYMENT" }),
@@ -39,12 +65,13 @@ exports.createMovementSchema = zod_1.default.object({
     date: zod_1.default
         .string({ message: "La fecha es obligatoria" })
         .regex(/^\d{4}-\d{2}-\d{2}$/, "La fecha debe tener formato YYYY-MM-DD"),
-    accountID: zod_1.default
-        .string()
-        .uuid("ID de cuenta inválido")
-        .optional()
-        .nullable()
-        .or(zod_1.default.literal("").transform(() => undefined)),
+    accountID: optionalUuid,
+    installments: zod_1.default.number().int().min(1).max(72).optional().default(1),
+    firstDueDate: optionalDate,
+});
+exports.payDebtInstallmentSchema = zod_1.default.object({
+    accountID: optionalUuid,
+    date: optionalDate,
 });
 exports.updateMovementSchema = zod_1.default.object({
     description: zod_1.default.string().min(1, "La descripción no puede estar vacía").max(255, "Máximo 255 caracteres").optional(),
@@ -66,15 +93,7 @@ exports.createDebtPaymentSchema = zod_1.default.object({
         .int("El monto debe ser un número entero")
         .positive("El monto a pagar debe ser mayor a 0")
         .max(1000000000, "El monto no puede superar 1.000.000.000"),
-    accountID: zod_1.default
-        .string()
-        .uuid("ID de cuenta inválido")
-        .optional()
-        .nullable()
-        .or(zod_1.default.literal("").transform(() => undefined)),
-    date: zod_1.default
-        .string()
-        .regex(/^\d{4}-\d{2}-\d{2}$/, "La fecha debe tener formato YYYY-MM-DD")
-        .optional(),
+    accountID: optionalUuid,
+    date: optionalDate,
     notes: zod_1.default.string().max(255, "Máximo 255 caracteres").nullable().optional(),
 });

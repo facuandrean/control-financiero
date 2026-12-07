@@ -174,11 +174,10 @@ export const dashboardService = {
     }));
 
     // 7. Cuotas pendientes del mes con info de tarjeta asociada
-    const pendingInstallmentsRaw = await transactionService.getPendingInstallments(
-      userID,
-      currentMonth,
-      currentYear
-    );
+    const [pendingInstallmentsRaw, pendingDebtInstallmentsRaw] = await Promise.all([
+      transactionService.getPendingInstallments(userID, currentMonth, currentYear),
+      debtService.getPendingDebtInstallments(userID, currentMonth, currentYear),
+    ]);
 
     const pendingInstallments = pendingInstallmentsRaw.map((tx) => ({
       id: tx.id,
@@ -195,6 +194,20 @@ export const dashboardService = {
       installmentGroupId: tx.installmentGroupId,
     }));
 
+    const pendingDebtInstallments = pendingDebtInstallmentsRaw.map((inst) => ({
+      id: inst.id,
+      debtID: inst.debtID,
+      debtType: inst.debtType,
+      planGroupId: inst.planGroupId,
+      entityName: inst.entityName,
+      description: inst.description,
+      installmentNumber: inst.installmentNumber,
+      totalInstallments: inst.totalInstallments,
+      amount: inst.amount,
+      dueDate: inst.dueDate,
+      status: inst.status,
+    }));
+
     return {
       monthlyIncome,
       monthlyExpense,
@@ -203,6 +216,7 @@ export const dashboardService = {
       topCategories,
       recentTransactions,
       pendingInstallments,
+      pendingDebtInstallments,
     };
   },
 };

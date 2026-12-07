@@ -75,6 +75,86 @@ const revertDebtLinkedTransaction = async (tx, txRecord) => {
     }
     await tx.delete(transactions_schema_1.transactions).where((0, drizzle_orm_1.eq)(transactions_schema_1.transactions.id, txRecord.id));
 };
+const addMonthsToDate = (baseDateStr, monthsToAdd) => {
+    const clean = baseDateStr.split(/[T ]/)[0];
+    if (monthsToAdd === 0)
+        return clean;
+    const [yearStr, monthStr, dayStr] = clean.split("-");
+    const year = parseInt(yearStr, 10);
+    const month = parseInt(monthStr, 10) - 1;
+    const day = parseInt(dayStr, 10);
+    const targetDate = new Date(year, month + monthsToAdd, day);
+    const expectedMonth = (((month + monthsToAdd) % 12) + 12) % 12;
+    if (targetDate.getMonth() !== expectedMonth) {
+        const adjustedDate = new Date(year, month + monthsToAdd + 1, 0);
+        const y = adjustedDate.getFullYear();
+        const m = String(adjustedDate.getMonth() + 1).padStart(2, "0");
+        const d = String(adjustedDate.getDate()).padStart(2, "0");
+        return `${y}-${m}-${d}`;
+    }
+    const y = targetDate.getFullYear();
+    const m = String(targetDate.getMonth() + 1).padStart(2, "0");
+    const d = String(targetDate.getDate()).padStart(2, "0");
+    return `${y}-${m}-${d}`;
+};
+const getTodayDateStr = () => {
+    const now = new Date();
+    const utc = now.getTime() + now.getTimezoneOffset() * 60000;
+    const argDate = new Date(utc - 3 * 3600000);
+    const y = argDate.getFullYear();
+    const m = String(argDate.getMonth() + 1).padStart(2, "0");
+    const d = String(argDate.getDate()).padStart(2, "0");
+    return `${y}-${m}-${d}`;
+};
+const buildDebtInstallmentRows = (params) => {
+    const { debtID, totalAmount, installmentsCount, baseDescription, firstDueDate, chargeMovementID, } = params;
+    const planGroupId = crypto_1.default.randomUUID();
+    const baseInstallmentAmount = Math.floor(totalAmount / installmentsCount);
+    const remainder = totalAmount - baseInstallmentAmount * installmentsCount;
+    const cleanBaseDesc = baseDescription.trim() || "Cuota";
+    const rows = [];
+    for (let i = 1; i <= installmentsCount; i++) {
+        rows.push({
+            id: crypto_1.default.randomUUID(),
+            debtID,
+            planGroupId,
+            installmentNumber: i,
+            totalInstallments: installmentsCount,
+            amount: i === 1 ? baseInstallmentAmount + remainder : baseInstallmentAmount,
+            description: `${cleanBaseDesc} (Cuota ${i}/${installmentsCount})`,
+            dueDate: addMonthsToDate(firstDueDate, i - 1),
+            status: "pending",
+            chargeMovementID,
+            paymentMovementID: null,
+            createdAt: (0, drizzle_orm_1.sql) `datetime('now', '-3 hours')`,
+            updatedAt: (0, drizzle_orm_1.sql) `datetime('now', '-3 hours')`,
+        });
+    }
+    return rows;
+};
+const recalculateDebtBalanceAndStatus = async (tx, debtID, initialAmount) => {
+    const allMovements = await tx
+        .select()
+        .from(debts_schema_1.debtMovements)
+        .where((0, drizzle_orm_1.eq)(debts_schema_1.debtMovements.debtID, debtID))
+        .all();
+    const totalCharges = allMovements
+        .filter((m) => m.type === "CHARGE")
+        .reduce((sum, m) => sum + m.amount, 0);
+    const totalPayments = allMovements
+        .filter((m) => m.type === "PAYMENT")
+        .reduce((sum, m) => sum + m.amount, 0);
+    const balance = initialAmount + totalCharges - totalPayments;
+    const status = balance <= 0 ? "Settled" : "Pending";
+    await tx
+        .update(debts_schema_1.debts)
+        .set({
+        status,
+        updatedAt: (0, drizzle_orm_1.sql) `datetime('now', '-3 hours')`,
+    })
+        .where((0, drizzle_orm_1.eq)(debts_schema_1.debts.id, debtID));
+    return { balance, totalCharges, totalPayments, status };
+};
 exports.debtService = {
     createDebt: async (data) => {
         // 1. Verificar que la entidad pertenezca al usuario y esté activa
@@ -92,23 +172,44 @@ exports.debtService = {
             throw new AppError_1.AppError("Ya existe una cuenta pendiente con esta persona para este tipo de deuda", 400, "DEBT_ALREADY_EXISTS");
         }
         const initialAmount = data.initialAmount ?? 0;
-        const initialStatus = initialAmount <= 0 ? "Pending" : "Pending";
-        const [newDebt] = await db_1.db
-            .insert(debts_schema_1.debts)
-            .values({
-            id: crypto_1.default.randomUUID(),
-            userID: data.userID,
-            entityID: data.entityID,
-            type: data.type,
-            initialAmount: initialAmount,
-            status: initialStatus,
-            createdAt: (0, drizzle_orm_1.sql) `datetime('now', '-3 hours')`,
-            updatedAt: (0, drizzle_orm_1.sql) `datetime('now', '-3 hours')`,
-        })
-            .returning();
-        if (!newDebt) {
-            throw new AppError_1.AppError("No se pudo crear la deuda", 500, "DEBT_CREATION_FAILED");
+        const installmentsCount = data.installments ?? 1;
+        if (installmentsCount > 1 && initialAmount < installmentsCount) {
+            throw new AppError_1.AppError("El monto inicial debe ser al menos igual a la cantidad de cuotas para evitar cuotas de $0", 400, "INVALID_INSTALLMENT_AMOUNT");
         }
+        const debtId = crypto_1.default.randomUUID();
+        const initialStatus = "Pending";
+        const newDebt = await db_1.db.transaction(async (tx) => {
+            const [insertedDebt] = await tx
+                .insert(debts_schema_1.debts)
+                .values({
+                id: debtId,
+                userID: data.userID,
+                entityID: data.entityID,
+                type: data.type,
+                initialAmount,
+                description: data.description ?? null,
+                status: initialStatus,
+                createdAt: (0, drizzle_orm_1.sql) `datetime('now', '-3 hours')`,
+                updatedAt: (0, drizzle_orm_1.sql) `datetime('now', '-3 hours')`,
+            })
+                .returning();
+            if (!insertedDebt) {
+                throw new AppError_1.AppError("No se pudo crear la deuda", 500, "DEBT_CREATION_FAILED");
+            }
+            if (installmentsCount > 1) {
+                const installmentRows = buildDebtInstallmentRows({
+                    debtID: insertedDebt.id,
+                    totalAmount: initialAmount,
+                    installmentsCount,
+                    baseDescription: data.description ||
+                        (data.type === "Receivable" ? "Cobro en cuotas" : "Deuda en cuotas"),
+                    firstDueDate: data.firstDueDate || getTodayDateStr(),
+                    chargeMovementID: null,
+                });
+                await tx.insert(debts_schema_1.debtInstallments).values(installmentRows);
+            }
+            return insertedDebt;
+        });
         return newDebt;
     },
     getDebts: async (userID) => {
@@ -123,19 +224,28 @@ exports.debtService = {
             .all();
         const userDebtIds = rows.map((r) => r.debt.id);
         const movementsMap = {};
+        const installmentsMap = {};
         if (userDebtIds.length > 0) {
-            const allMovements = await db_1.db
-                .select({
-                movement: debts_schema_1.debtMovements,
-                accountName: accounts_schema_1.accounts.name,
-                accountBank: accounts_schema_1.accounts.bank,
-            })
-                .from(debts_schema_1.debtMovements)
-                .leftJoin(transactions_schema_1.transactions, (0, drizzle_orm_1.eq)(debts_schema_1.debtMovements.transactionID, transactions_schema_1.transactions.id))
-                .leftJoin(accounts_schema_1.accounts, (0, drizzle_orm_1.eq)(transactions_schema_1.transactions.accountID, accounts_schema_1.accounts.id))
-                .where((0, drizzle_orm_1.inArray)(debts_schema_1.debtMovements.debtID, userDebtIds))
-                .orderBy((0, drizzle_orm_1.asc)(debts_schema_1.debtMovements.date), (0, drizzle_orm_1.asc)(debts_schema_1.debtMovements.createdAt))
-                .all();
+            const [allMovements, allInstallments] = await Promise.all([
+                db_1.db
+                    .select({
+                    movement: debts_schema_1.debtMovements,
+                    accountName: accounts_schema_1.accounts.name,
+                    accountBank: accounts_schema_1.accounts.bank,
+                })
+                    .from(debts_schema_1.debtMovements)
+                    .leftJoin(transactions_schema_1.transactions, (0, drizzle_orm_1.eq)(debts_schema_1.debtMovements.transactionID, transactions_schema_1.transactions.id))
+                    .leftJoin(accounts_schema_1.accounts, (0, drizzle_orm_1.eq)(transactions_schema_1.transactions.accountID, accounts_schema_1.accounts.id))
+                    .where((0, drizzle_orm_1.inArray)(debts_schema_1.debtMovements.debtID, userDebtIds))
+                    .orderBy((0, drizzle_orm_1.asc)(debts_schema_1.debtMovements.date), (0, drizzle_orm_1.asc)(debts_schema_1.debtMovements.createdAt))
+                    .all(),
+                db_1.db
+                    .select()
+                    .from(debts_schema_1.debtInstallments)
+                    .where((0, drizzle_orm_1.inArray)(debts_schema_1.debtInstallments.debtID, userDebtIds))
+                    .orderBy((0, drizzle_orm_1.asc)(debts_schema_1.debtInstallments.dueDate), (0, drizzle_orm_1.asc)(debts_schema_1.debtInstallments.installmentNumber))
+                    .all(),
+            ]);
             for (const m of allMovements) {
                 if (!movementsMap[m.movement.debtID])
                     movementsMap[m.movement.debtID] = [];
@@ -149,9 +259,15 @@ exports.debtService = {
                     accountName: accLabel,
                 });
             }
+            for (const inst of allInstallments) {
+                if (!installmentsMap[inst.debtID])
+                    installmentsMap[inst.debtID] = [];
+                installmentsMap[inst.debtID].push(inst);
+            }
         }
         return rows.map((r) => {
             const mvts = movementsMap[r.debt.id] || [];
+            const insts = installmentsMap[r.debt.id] || [];
             const totalCharges = mvts
                 .filter((m) => m.type === "CHARGE")
                 .reduce((sum, m) => sum + m.amount, 0);
@@ -173,6 +289,7 @@ exports.debtService = {
                 totalPaid: totalPayments,
                 paidAmount: totalPayments,
                 movements: mvts,
+                installments: insts,
                 payments: mvts.filter((m) => m.type === "PAYMENT"),
             };
         });
@@ -193,18 +310,26 @@ exports.debtService = {
                 .where((0, drizzle_orm_1.eq)(entities_schema_1.entities.id, debt.entityID))
                 .get()) || null
             : null;
-        const movementsRows = await db_1.db
-            .select({
-            movement: debts_schema_1.debtMovements,
-            accountName: accounts_schema_1.accounts.name,
-            accountBank: accounts_schema_1.accounts.bank,
-        })
-            .from(debts_schema_1.debtMovements)
-            .leftJoin(transactions_schema_1.transactions, (0, drizzle_orm_1.eq)(debts_schema_1.debtMovements.transactionID, transactions_schema_1.transactions.id))
-            .leftJoin(accounts_schema_1.accounts, (0, drizzle_orm_1.eq)(transactions_schema_1.transactions.accountID, accounts_schema_1.accounts.id))
-            .where((0, drizzle_orm_1.eq)(debts_schema_1.debtMovements.debtID, id))
-            .orderBy((0, drizzle_orm_1.asc)(debts_schema_1.debtMovements.date), (0, drizzle_orm_1.asc)(debts_schema_1.debtMovements.createdAt))
-            .all();
+        const [movementsRows, installments] = await Promise.all([
+            db_1.db
+                .select({
+                movement: debts_schema_1.debtMovements,
+                accountName: accounts_schema_1.accounts.name,
+                accountBank: accounts_schema_1.accounts.bank,
+            })
+                .from(debts_schema_1.debtMovements)
+                .leftJoin(transactions_schema_1.transactions, (0, drizzle_orm_1.eq)(debts_schema_1.debtMovements.transactionID, transactions_schema_1.transactions.id))
+                .leftJoin(accounts_schema_1.accounts, (0, drizzle_orm_1.eq)(transactions_schema_1.transactions.accountID, accounts_schema_1.accounts.id))
+                .where((0, drizzle_orm_1.eq)(debts_schema_1.debtMovements.debtID, id))
+                .orderBy((0, drizzle_orm_1.asc)(debts_schema_1.debtMovements.date), (0, drizzle_orm_1.asc)(debts_schema_1.debtMovements.createdAt))
+                .all(),
+            db_1.db
+                .select()
+                .from(debts_schema_1.debtInstallments)
+                .where((0, drizzle_orm_1.eq)(debts_schema_1.debtInstallments.debtID, id))
+                .orderBy((0, drizzle_orm_1.asc)(debts_schema_1.debtInstallments.dueDate), (0, drizzle_orm_1.asc)(debts_schema_1.debtInstallments.installmentNumber))
+                .all(),
+        ]);
         const movements = movementsRows.map((r) => {
             const accLabel = r.accountName
                 ? r.accountBank
@@ -237,6 +362,7 @@ exports.debtService = {
             totalPaid: totalPayments,
             paidAmount: totalPayments,
             movements,
+            installments,
             payments: movements.filter((m) => m.type === "PAYMENT"),
         };
     },
@@ -283,6 +409,13 @@ exports.debtService = {
             .get();
         if (!debt) {
             throw new AppError_1.AppError("Deuda no encontrada", 404, "DEBT_NOT_FOUND");
+        }
+        const installmentsCount = data.installments ?? 1;
+        if (installmentsCount > 1 && data.type !== "CHARGE") {
+            throw new AppError_1.AppError("Solo los cargos pueden dividirse en cuotas", 400, "INVALID_INSTALLMENT_MOVEMENT");
+        }
+        if (installmentsCount > 1 && data.amount < installmentsCount) {
+            throw new AppError_1.AppError("El monto total debe ser al menos igual a la cantidad de cuotas para evitar cuotas de $0", 400, "INVALID_INSTALLMENT_AMOUNT");
         }
         let transactionID = null;
         let transactionType = null;
@@ -368,27 +501,20 @@ exports.debtService = {
                 createdAt: (0, drizzle_orm_1.sql) `datetime('now', '-3 hours')`,
             })
                 .returning();
+            // 2b. Si es un cargo en cuotas, generar el plan de cuotas en DebtInstallments
+            if (data.type === "CHARGE" && installmentsCount > 1) {
+                const installmentRows = buildDebtInstallmentRows({
+                    debtID: debt.id,
+                    totalAmount: data.amount,
+                    installmentsCount,
+                    baseDescription: data.description,
+                    firstDueDate: data.firstDueDate || data.date,
+                    chargeMovementID: insertedMovement.id,
+                });
+                await tx.insert(debts_schema_1.debtInstallments).values(installmentRows);
+            }
             // 3. Recalcular el balance total de la deuda: initialAmount + SUM(cargos) - SUM(pagos)
-            const allMovements = await tx
-                .select()
-                .from(debts_schema_1.debtMovements)
-                .where((0, drizzle_orm_1.eq)(debts_schema_1.debtMovements.debtID, debt.id))
-                .all();
-            const totalCharges = allMovements
-                .filter((m) => m.type === "CHARGE")
-                .reduce((sum, m) => sum + m.amount, 0);
-            const totalPayments = allMovements
-                .filter((m) => m.type === "PAYMENT")
-                .reduce((sum, m) => sum + m.amount, 0);
-            const currentBalance = (debt.initialAmount ?? 0) + totalCharges - totalPayments;
-            const newStatus = currentBalance <= 0 ? "Settled" : "Pending";
-            await tx
-                .update(debts_schema_1.debts)
-                .set({
-                status: newStatus,
-                updatedAt: (0, drizzle_orm_1.sql) `datetime('now', '-3 hours')`,
-            })
-                .where((0, drizzle_orm_1.eq)(debts_schema_1.debts.id, debt.id));
+            const { balance: currentBalance, totalCharges, totalPayments, status: newStatus } = await recalculateDebtBalanceAndStatus(tx, debt.id, debt.initialAmount ?? 0);
             return {
                 movement: insertedMovement,
                 debtStatus: newStatus,
@@ -413,7 +539,53 @@ exports.debtService = {
                 throw new AppError_1.AppError("Movimiento no encontrado", 404, "MOVEMENT_NOT_FOUND");
             }
             const { movement, debt } = row;
-            // 1. Si el movimiento tiene un transactionID, eliminar esa transacción y restaurar saldo en Accounts
+            // 1a. Si era un PAYMENT vinculado a una cuota de deuda, devolver la cuota a estado pending
+            if (movement.type === "PAYMENT") {
+                await tx
+                    .update(debts_schema_1.debtInstallments)
+                    .set({
+                    status: "pending",
+                    paymentMovementID: null,
+                    updatedAt: (0, drizzle_orm_1.sql) `datetime('now', '-3 hours')`,
+                })
+                    .where((0, drizzle_orm_1.eq)(debts_schema_1.debtInstallments.paymentMovementID, movement.id));
+            }
+            // 1b. Si era un CHARGE con plan de cuotas, revertir pagos de cuotas ya abonadas y limpiar el plan
+            if (movement.type === "CHARGE") {
+                const linkedInstallments = await tx
+                    .select()
+                    .from(debts_schema_1.debtInstallments)
+                    .where((0, drizzle_orm_1.eq)(debts_schema_1.debtInstallments.chargeMovementID, movement.id))
+                    .all();
+                for (const inst of linkedInstallments) {
+                    if (inst.paymentMovementID) {
+                        const payMovement = await tx
+                            .select()
+                            .from(debts_schema_1.debtMovements)
+                            .where((0, drizzle_orm_1.eq)(debts_schema_1.debtMovements.id, inst.paymentMovementID))
+                            .get();
+                        if (payMovement) {
+                            if (payMovement.transactionID) {
+                                const payTx = await tx
+                                    .select()
+                                    .from(transactions_schema_1.transactions)
+                                    .where((0, drizzle_orm_1.eq)(transactions_schema_1.transactions.id, payMovement.transactionID))
+                                    .get();
+                                if (payTx) {
+                                    await revertDebtLinkedTransaction(tx, payTx);
+                                }
+                            }
+                            await tx.delete(debts_schema_1.debtMovements).where((0, drizzle_orm_1.eq)(debts_schema_1.debtMovements.id, payMovement.id));
+                        }
+                    }
+                }
+                if (linkedInstallments.length > 0) {
+                    await tx
+                        .delete(debts_schema_1.debtInstallments)
+                        .where((0, drizzle_orm_1.eq)(debts_schema_1.debtInstallments.chargeMovementID, movement.id));
+                }
+            }
+            // 1c. Si el movimiento tiene un transactionID, eliminar esa transacción y restaurar saldo en Accounts
             if (movement.transactionID) {
                 const txRecord = await tx
                     .select()
@@ -427,26 +599,7 @@ exports.debtService = {
             // 2. Elimina el registro de DebtMovements
             await tx.delete(debts_schema_1.debtMovements).where((0, drizzle_orm_1.eq)(debts_schema_1.debtMovements.id, movement.id));
             // 3. Recalcular el balance total de la Deuda para actualizar su status
-            const remainingMovements = await tx
-                .select()
-                .from(debts_schema_1.debtMovements)
-                .where((0, drizzle_orm_1.eq)(debts_schema_1.debtMovements.debtID, debt.id))
-                .all();
-            const totalCharges = remainingMovements
-                .filter((m) => m.type === "CHARGE")
-                .reduce((sum, m) => sum + m.amount, 0);
-            const totalPayments = remainingMovements
-                .filter((m) => m.type === "PAYMENT")
-                .reduce((sum, m) => sum + m.amount, 0);
-            const currentBalance = (debt.initialAmount ?? 0) + totalCharges - totalPayments;
-            const newStatus = currentBalance <= 0 ? "Settled" : "Pending";
-            await tx
-                .update(debts_schema_1.debts)
-                .set({
-                status: newStatus,
-                updatedAt: (0, drizzle_orm_1.sql) `datetime('now', '-3 hours')`,
-            })
-                .where((0, drizzle_orm_1.eq)(debts_schema_1.debts.id, debt.id));
+            const { balance: currentBalance, status: newStatus } = await recalculateDebtBalanceAndStatus(tx, debt.id, debt.initialAmount ?? 0);
             return {
                 deletedMovementId: movement.id,
                 debtId: debt.id,
@@ -454,6 +607,278 @@ exports.debtService = {
                 balance: currentBalance,
             };
         });
+    },
+    payDebtInstallment: async (installmentID, userID, data) => {
+        return await db_1.db.transaction(async (tx) => {
+            const row = await tx
+                .select({
+                installment: debts_schema_1.debtInstallments,
+                debt: debts_schema_1.debts,
+            })
+                .from(debts_schema_1.debtInstallments)
+                .innerJoin(debts_schema_1.debts, (0, drizzle_orm_1.eq)(debts_schema_1.debtInstallments.debtID, debts_schema_1.debts.id))
+                .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(debts_schema_1.debtInstallments.id, installmentID), (0, drizzle_orm_1.eq)(debts_schema_1.debts.userID, userID)))
+                .get();
+            if (!row) {
+                throw new AppError_1.AppError("Cuota de deuda no encontrada", 404, "DEBT_INSTALLMENT_NOT_FOUND");
+            }
+            const { installment, debt } = row;
+            if (installment.status !== "pending") {
+                throw new AppError_1.AppError("Esta cuota ya se encuentra registrada como pagada/cobrada", 400, "INVALID_INSTALLMENT_STATUS");
+            }
+            // Atomic status claim to prevent concurrent double-pay race
+            const [claimedInstallment] = await tx
+                .update(debts_schema_1.debtInstallments)
+                .set({
+                status: "paid",
+                updatedAt: (0, drizzle_orm_1.sql) `datetime('now', '-3 hours')`,
+            })
+                .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(debts_schema_1.debtInstallments.id, installment.id), (0, drizzle_orm_1.eq)(debts_schema_1.debtInstallments.status, "pending")))
+                .returning();
+            if (!claimedInstallment) {
+                throw new AppError_1.AppError("Esta cuota ya se encuentra registrada como pagada/cobrada", 400, "INVALID_INSTALLMENT_STATUS");
+            }
+            const payDate = data.date || getTodayDateStr();
+            let transactionID = null;
+            if (data.accountID) {
+                const account = await tx
+                    .select()
+                    .from(accounts_schema_1.accounts)
+                    .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(accounts_schema_1.accounts.id, data.accountID), (0, drizzle_orm_1.eq)(accounts_schema_1.accounts.userID, userID)))
+                    .get();
+                if (!account) {
+                    throw new AppError_1.AppError("Cuenta bancaria no encontrada", 404, "ACCOUNT_NOT_FOUND");
+                }
+                if (account.status === "Inactive") {
+                    throw new AppError_1.AppError("No se pueden registrar pagos o cobros con una cuenta inactiva", 400, "INACTIVE_ACCOUNT");
+                }
+                if (isCreditCard(account.type, account.tag)) {
+                    throw new AppError_1.AppError("No puedes registrar el pago o cobro de una cuota de deuda utilizando una tarjeta de crédito. Selecciona una cuenta bancaria, billetera o efectivo.", 400, "CREDIT_CARD_ACCOUNT_NOT_ALLOWED");
+                }
+                const transactionType = debt.type === "Payable" ? "Expense" : "Income";
+                if (transactionType === "Expense" && installment.amount > (account.amount ?? 0)) {
+                    throw new AppError_1.AppError("Saldo insuficiente en la cuenta seleccionada", 400, "INSUFFICIENT_FUNDS");
+                }
+                transactionID = crypto_1.default.randomUUID();
+                const txDescription = debt.type === "Payable"
+                    ? `Pago de cuota de deuda: ${installment.description}`
+                    : `Cobro de cuota: ${installment.description}`;
+                await tx.insert(transactions_schema_1.transactions).values({
+                    id: transactionID,
+                    userID,
+                    type: transactionType,
+                    amount: installment.amount,
+                    accountID: account.id,
+                    toAccountID: null,
+                    categoryID: null,
+                    entityID: debt.entityID,
+                    date: payDate,
+                    description: txDescription,
+                    status: "completed",
+                    createdAt: (0, drizzle_orm_1.sql) `datetime('now', '-3 hours')`,
+                    updatedAt: (0, drizzle_orm_1.sql) `datetime('now', '-3 hours')`,
+                });
+                const newBalance = transactionType === "Expense"
+                    ? (account.amount ?? 0) - installment.amount
+                    : (account.amount ?? 0) + installment.amount;
+                await tx
+                    .update(accounts_schema_1.accounts)
+                    .set({ amount: newBalance, updatedAt: (0, drizzle_orm_1.sql) `datetime('now', '-3 hours')` })
+                    .where((0, drizzle_orm_1.eq)(accounts_schema_1.accounts.id, account.id));
+            }
+            const movementID = crypto_1.default.randomUUID();
+            const [insertedMovement] = await tx
+                .insert(debts_schema_1.debtMovements)
+                .values({
+                id: movementID,
+                debtID: debt.id,
+                type: "PAYMENT",
+                amount: installment.amount,
+                description: installment.description,
+                date: payDate,
+                transactionID,
+                createdAt: (0, drizzle_orm_1.sql) `datetime('now', '-3 hours')`,
+            })
+                .returning();
+            const [updatedInstallment] = await tx
+                .update(debts_schema_1.debtInstallments)
+                .set({
+                paymentMovementID: insertedMovement.id,
+                updatedAt: (0, drizzle_orm_1.sql) `datetime('now', '-3 hours')`,
+            })
+                .where((0, drizzle_orm_1.eq)(debts_schema_1.debtInstallments.id, installment.id))
+                .returning();
+            const { balance, status: debtStatus } = await recalculateDebtBalanceAndStatus(tx, debt.id, debt.initialAmount ?? 0);
+            return {
+                installment: updatedInstallment,
+                movement: insertedMovement,
+                debtStatus,
+                balance,
+            };
+        });
+    },
+    unpayDebtInstallment: async (installmentID, userID) => {
+        return await db_1.db.transaction(async (tx) => {
+            const row = await tx
+                .select({
+                installment: debts_schema_1.debtInstallments,
+                debt: debts_schema_1.debts,
+            })
+                .from(debts_schema_1.debtInstallments)
+                .innerJoin(debts_schema_1.debts, (0, drizzle_orm_1.eq)(debts_schema_1.debtInstallments.debtID, debts_schema_1.debts.id))
+                .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(debts_schema_1.debtInstallments.id, installmentID), (0, drizzle_orm_1.eq)(debts_schema_1.debts.userID, userID)))
+                .get();
+            if (!row) {
+                throw new AppError_1.AppError("Cuota de deuda no encontrada", 404, "DEBT_INSTALLMENT_NOT_FOUND");
+            }
+            const { installment, debt } = row;
+            if (installment.status !== "paid") {
+                throw new AppError_1.AppError("Esta cuota no se encuentra pagada/cobrada", 400, "INVALID_INSTALLMENT_STATUS");
+            }
+            // Atomic status claim to prevent concurrent double-unpay race
+            const [updatedInstallment] = await tx
+                .update(debts_schema_1.debtInstallments)
+                .set({
+                status: "pending",
+                paymentMovementID: null,
+                updatedAt: (0, drizzle_orm_1.sql) `datetime('now', '-3 hours')`,
+            })
+                .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(debts_schema_1.debtInstallments.id, installment.id), (0, drizzle_orm_1.eq)(debts_schema_1.debtInstallments.status, "paid")))
+                .returning();
+            if (!updatedInstallment) {
+                throw new AppError_1.AppError("Esta cuota no se encuentra pagada/cobrada", 400, "INVALID_INSTALLMENT_STATUS");
+            }
+            if (installment.paymentMovementID) {
+                const payMovement = await tx
+                    .select()
+                    .from(debts_schema_1.debtMovements)
+                    .where((0, drizzle_orm_1.eq)(debts_schema_1.debtMovements.id, installment.paymentMovementID))
+                    .get();
+                if (payMovement) {
+                    if (payMovement.transactionID) {
+                        const payTx = await tx
+                            .select()
+                            .from(transactions_schema_1.transactions)
+                            .where((0, drizzle_orm_1.eq)(transactions_schema_1.transactions.id, payMovement.transactionID))
+                            .get();
+                        if (payTx) {
+                            await revertDebtLinkedTransaction(tx, payTx);
+                        }
+                    }
+                    await tx.delete(debts_schema_1.debtMovements).where((0, drizzle_orm_1.eq)(debts_schema_1.debtMovements.id, payMovement.id));
+                }
+            }
+            const { balance, status: debtStatus } = await recalculateDebtBalanceAndStatus(tx, debt.id, debt.initialAmount ?? 0);
+            return {
+                installment: updatedInstallment,
+                debtStatus,
+                balance,
+            };
+        });
+    },
+    deleteInstallmentPlan: async (planGroupId, userID) => {
+        return await db_1.db.transaction(async (tx) => {
+            const planRows = await tx
+                .select({
+                installment: debts_schema_1.debtInstallments,
+                debt: debts_schema_1.debts,
+            })
+                .from(debts_schema_1.debtInstallments)
+                .innerJoin(debts_schema_1.debts, (0, drizzle_orm_1.eq)(debts_schema_1.debtInstallments.debtID, debts_schema_1.debts.id))
+                .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(debts_schema_1.debtInstallments.planGroupId, planGroupId), (0, drizzle_orm_1.eq)(debts_schema_1.debts.userID, userID)))
+                .all();
+            if (planRows.length === 0) {
+                throw new AppError_1.AppError("Plan de cuotas no encontrado", 404, "INSTALLMENT_PLAN_NOT_FOUND");
+            }
+            const debt = planRows[0].debt;
+            const chargeMovementID = planRows[0].installment.chargeMovementID;
+            // 1. Revert and delete any paid PAYMENT movements belonging to this plan
+            for (const { installment } of planRows) {
+                if (installment.paymentMovementID) {
+                    const payMovement = await tx
+                        .select()
+                        .from(debts_schema_1.debtMovements)
+                        .where((0, drizzle_orm_1.eq)(debts_schema_1.debtMovements.id, installment.paymentMovementID))
+                        .get();
+                    if (payMovement) {
+                        if (payMovement.transactionID) {
+                            const payTx = await tx
+                                .select()
+                                .from(transactions_schema_1.transactions)
+                                .where((0, drizzle_orm_1.eq)(transactions_schema_1.transactions.id, payMovement.transactionID))
+                                .get();
+                            if (payTx) {
+                                await revertDebtLinkedTransaction(tx, payTx);
+                            }
+                        }
+                        await tx.delete(debts_schema_1.debtMovements).where((0, drizzle_orm_1.eq)(debts_schema_1.debtMovements.id, payMovement.id));
+                    }
+                }
+            }
+            // 2. Delete all installments in the plan
+            await tx
+                .delete(debts_schema_1.debtInstallments)
+                .where((0, drizzle_orm_1.eq)(debts_schema_1.debtInstallments.planGroupId, planGroupId));
+            // 3. If the plan originated from a CHARGE movement, also revert & delete that CHARGE
+            if (chargeMovementID) {
+                const chargeMovement = await tx
+                    .select()
+                    .from(debts_schema_1.debtMovements)
+                    .where((0, drizzle_orm_1.eq)(debts_schema_1.debtMovements.id, chargeMovementID))
+                    .get();
+                if (chargeMovement) {
+                    if (chargeMovement.transactionID) {
+                        const chargeTx = await tx
+                            .select()
+                            .from(transactions_schema_1.transactions)
+                            .where((0, drizzle_orm_1.eq)(transactions_schema_1.transactions.id, chargeMovement.transactionID))
+                            .get();
+                        if (chargeTx) {
+                            await revertDebtLinkedTransaction(tx, chargeTx);
+                        }
+                    }
+                    await tx.delete(debts_schema_1.debtMovements).where((0, drizzle_orm_1.eq)(debts_schema_1.debtMovements.id, chargeMovement.id));
+                }
+            }
+            const { balance, status: debtStatus } = await recalculateDebtBalanceAndStatus(tx, debt.id, debt.initialAmount ?? 0);
+            return {
+                deletedPlanGroupId: planGroupId,
+                debtId: debt.id,
+                debtStatus,
+                balance,
+            };
+        });
+    },
+    getPendingDebtInstallments: async (userID, month, year) => {
+        const conditions = [
+            (0, drizzle_orm_1.eq)(debts_schema_1.debts.userID, userID),
+            (0, drizzle_orm_1.eq)(debts_schema_1.debts.status, "Pending"),
+            (0, drizzle_orm_1.eq)(debts_schema_1.debtInstallments.status, "pending"),
+        ];
+        if (year && month) {
+            const formattedMonth = String(month).padStart(2, "0");
+            conditions.push((0, drizzle_orm_1.like)(debts_schema_1.debtInstallments.dueDate, `${year}-${formattedMonth}%`));
+        }
+        else if (year) {
+            conditions.push((0, drizzle_orm_1.like)(debts_schema_1.debtInstallments.dueDate, `${year}-%`));
+        }
+        const rows = await db_1.db
+            .select({
+            installment: debts_schema_1.debtInstallments,
+            debtType: debts_schema_1.debts.type,
+            entityName: entities_schema_1.entities.name,
+        })
+            .from(debts_schema_1.debtInstallments)
+            .innerJoin(debts_schema_1.debts, (0, drizzle_orm_1.eq)(debts_schema_1.debtInstallments.debtID, debts_schema_1.debts.id))
+            .leftJoin(entities_schema_1.entities, (0, drizzle_orm_1.eq)(debts_schema_1.debts.entityID, entities_schema_1.entities.id))
+            .where((0, drizzle_orm_1.and)(...conditions))
+            .orderBy((0, drizzle_orm_1.asc)(debts_schema_1.debtInstallments.dueDate), (0, drizzle_orm_1.asc)(debts_schema_1.debtInstallments.installmentNumber))
+            .all();
+        return rows.map((r) => ({
+            ...r.installment,
+            debtType: (r.debtType === "Receivable" ? "Receivable" : "Payable"),
+            entityName: r.entityName || "Entidad",
+        }));
     },
     deleteDebt: async (id, userID) => {
         const currentDebt = await db_1.db
@@ -484,7 +909,8 @@ exports.debtService = {
                     }
                 }
             }
-            // 3. Eliminar los movimientos
+            // 3. Eliminar planes de cuotas y movimientos explícitamente (sin depender de PRAGMA foreign_keys)
+            await tx.delete(debts_schema_1.debtInstallments).where((0, drizzle_orm_1.eq)(debts_schema_1.debtInstallments.debtID, id));
             await tx.delete(debts_schema_1.debtMovements).where((0, drizzle_orm_1.eq)(debts_schema_1.debtMovements.debtID, id));
             // 4. Eliminar la deuda
             await tx.delete(debts_schema_1.debts).where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(debts_schema_1.debts.id, id), (0, drizzle_orm_1.eq)(debts_schema_1.debts.userID, userID)));

@@ -7,12 +7,22 @@ import {
   updateDebtSchema,
   createMovementSchema,
   createDebtPaymentSchema,
+  payDebtInstallmentSchema,
 } from "./debts.validators";
 
 const router = Router();
 
 // Todas las rutas requieren estar autenticado
 router.use(authMiddleware);
+
+// Rutas de Cuotas de Deuda (antes de /:id para evitar colisiones)
+router.post(
+  "/installments/:installmentId/pay",
+  validate(payDebtInstallmentSchema),
+  debtController.payDebtInstallment
+);
+router.post("/installments/:installmentId/unpay", debtController.unpayDebtInstallment);
+router.delete("/installment-plans/:planGroupId", debtController.deleteInstallmentPlan);
 
 // Rutas de Deudas
 router.get("/", debtController.getAllDebts);

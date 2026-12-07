@@ -1,5 +1,19 @@
 import z from "zod";
 
+const optionalUuid = z
+  .string()
+  .uuid("ID de cuenta inválido")
+  .optional()
+  .nullable()
+  .or(z.literal("").transform(() => undefined));
+
+const optionalDate = z
+  .string()
+  .regex(/^\d{4}-\d{2}-\d{2}$/, "La fecha debe tener formato YYYY-MM-DD")
+  .optional()
+  .nullable()
+  .or(z.literal("").transform(() => undefined));
+
 export const createDebtSchema = z.object({
   entityID: z.string().uuid("ID de entidad inválido"),
   type: z.enum(["Payable", "Receivable"], { message: "El tipo debe ser Payable o Receivable" }),
@@ -10,6 +24,14 @@ export const createDebtSchema = z.object({
     .max(1000000000, "El monto no puede superar 1.000.000.000")
     .optional()
     .default(0),
+  description: z
+    .string()
+    .max(255, "Máximo 255 caracteres")
+    .optional()
+    .nullable()
+    .transform((v) => (v && v.trim() !== "" ? v.trim() : null)),
+  installments: z.number().int().min(1).max(72).optional().default(1),
+  firstDueDate: optionalDate,
 });
 
 export const updateDebtSchema = z.object({
@@ -20,6 +42,12 @@ export const updateDebtSchema = z.object({
     .min(0, "El monto inicial debe ser 0 o mayor")
     .max(1000000000, "El monto no puede superar 1.000.000.000")
     .optional(),
+  description: z
+    .string()
+    .max(255, "Máximo 255 caracteres")
+    .optional()
+    .nullable()
+    .transform((v) => (v === undefined ? undefined : v && v.trim() !== "" ? v.trim() : null)),
 });
 
 export const createMovementSchema = z.object({
@@ -36,12 +64,14 @@ export const createMovementSchema = z.object({
   date: z
     .string({ message: "La fecha es obligatoria" })
     .regex(/^\d{4}-\d{2}-\d{2}$/, "La fecha debe tener formato YYYY-MM-DD"),
-  accountID: z
-    .string()
-    .uuid("ID de cuenta inválido")
-    .optional()
-    .nullable()
-    .or(z.literal("").transform(() => undefined)),
+  accountID: optionalUuid,
+  installments: z.number().int().min(1).max(72).optional().default(1),
+  firstDueDate: optionalDate,
+});
+
+export const payDebtInstallmentSchema = z.object({
+  accountID: optionalUuid,
+  date: optionalDate,
 });
 
 export const updateMovementSchema = z.object({
@@ -65,15 +95,7 @@ export const createDebtPaymentSchema = z.object({
     .int("El monto debe ser un número entero")
     .positive("El monto a pagar debe ser mayor a 0")
     .max(1000000000, "El monto no puede superar 1.000.000.000"),
-  accountID: z
-    .string()
-    .uuid("ID de cuenta inválido")
-    .optional()
-    .nullable()
-    .or(z.literal("").transform(() => undefined)),
-  date: z
-    .string()
-    .regex(/^\d{4}-\d{2}-\d{2}$/, "La fecha debe tener formato YYYY-MM-DD")
-    .optional(),
+  accountID: optionalUuid,
+  date: optionalDate,
   notes: z.string().max(255, "Máximo 255 caracteres").nullable().optional(),
 });

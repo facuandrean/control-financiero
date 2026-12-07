@@ -39,6 +39,20 @@ export interface PendingInstallmentItem {
   installmentGroupId?: string | null;
 }
 
+export interface PendingDebtInstallmentItem {
+  id: string;
+  debtID: string;
+  debtType: "Payable" | "Receivable";
+  planGroupId: string;
+  entityName: string;
+  description: string;
+  installmentNumber: number;
+  totalInstallments: number;
+  amount: number;
+  dueDate: string;
+  status: string;
+}
+
 export interface DashboardSummary {
   monthlyIncome: number;
   monthlyExpense: number;
@@ -47,4 +61,5 @@ export interface DashboardSummary {
   topCategories: TopCategoryItem[];
   recentTransactions: RecentTransactionItem[];
   pendingInstallments: PendingInstallmentItem[];
+  pendingDebtInstallments: PendingDebtInstallmentItem[];
 }

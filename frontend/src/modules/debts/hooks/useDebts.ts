@@ -1,5 +1,6 @@
 import { useCallback, useState } from 'react';
 import { api } from '../../../api/axios';
+import { useClear } from '../../../hooks/useClear';
 import { getLocalDateString } from '../../../utils/date.utils';
 import type {
   Debt,
@@ -15,8 +16,11 @@ export const useDebts = () => {
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
 
-  const clearError = () => setError(null);
-  const clearSuccess = () => setSuccess(null);
+  const clearError = useCallback(() => setError(null), []);
+  const clearSuccess = useCallback(() => setSuccess(null), []);
+
+  useClear({ message: error, clearMessage: clearError, time: 5000 });
+  useClear({ message: success, clearMessage: clearSuccess, time: 4000 });
 
   const fetchDebts = useCallback(async () => {
     setLoading(true);
@@ -62,6 +66,7 @@ export const useDebts = () => {
           paidAmount: totalPayments,
           status,
           movements: mvts,
+          installments: d.installments || [],
           payments: mvts.filter((m) => m.type === 'PAYMENT'),
         };
       });
@@ -87,6 +92,9 @@ export const useDebts = () => {
         entityID: data.entityID,
         type: data.type,
         initialAmount: Number(data.initialAmount ?? data.amount ?? 0),
+        description: data.description?.trim() || null,
+        installments: Number(data.installments) || 1,
+        firstDueDate: data.firstDueDate || undefined,
       };
       await api.post('/debts', payload);
       setSuccess('¡Cuenta de deuda creada correctamente!');
@@ -175,6 +183,44 @@ export const useDebts = () => {
     }
   };
 
+  const unpayDebtInstallment = async (
+    installmentId: string
+  ): Promise<{ ok: boolean; error?: string }> => {
+    setLoading(true);
+    setError(null);
+    setSuccess(null);
+    try {
+      await api.post(`/debts/installments/${installmentId}/unpay`);
+      setSuccess('¡Pago/cobro de cuota deshecho correctamente!');
+      await fetchDebts();
+      return { ok: true };
+    } catch (err: any) {
+      const msg =
+        err.response?.data?.message || 'Error al deshacer el pago de la cuota';
+      setError(msg);
+      return { ok: false, error: msg };
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const deleteInstallmentPlan = async (planGroupId: string): Promise<boolean> => {
+    setLoading(true);
+    setError(null);
+    setSuccess(null);
+    try {
+      await api.delete(`/debts/installment-plans/${planGroupId}`);
+      setSuccess('¡Plan de cuotas eliminado correctamente!');
+      await fetchDebts();
+      return true;
+    } catch (err: any) {
+      setError(err.response?.data?.message || 'Error al eliminar el plan de cuotas');
+      return false;
+    } finally {
+      setLoading(false);
+    }
+  };
+
   // Funciones de compatibilidad legada
   const addPayment = async (
     debtId: string,
@@ -207,6 +253,8 @@ export const useDebts = () => {
     deleteDebt,
     addMovement,
     deleteMovement,
+    unpayDebtInstallment,
+    deleteInstallmentPlan,
     addPayment,
     deletePayment,
     clearError,

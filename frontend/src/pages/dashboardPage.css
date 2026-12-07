@@ -1202,3 +1202,91 @@
 .btn-pay-installment:hover {
   background: #f7e6a5;
 }
+
+/* Cuotas de Deudas y Cobros en Dashboard */
+.dashboard-card-header-icon.is-payable-debt-icon {
+  color: #7c3aed;
+}
+
+.dashboard-card-header-icon.is-receivable-icon {
+  color: #16a34a;
+}
+
+.dashboard-debt-group-tag {
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 0.15rem 0.55rem;
+  border-radius: 9999px;
+  text-transform: uppercase;
+  letter-spacing: 0.025em;
+}
+
+.dashboard-debt-group-tag.is-payable {
+  background-color: #ede9fe;
+  color: #6d28d9;
+}
+
+.dashboard-debt-group-tag.is-receivable {
+  background-color: #dcfce7;
+  color: #15803d;
+}
+
+.dashboard-card-summary-total.is-payable-debt-summary {
+  background-color: #f3e8ff;
+  border-color: rgba(124, 58, 237, 0.2);
+}
+
+.dashboard-card-summary-total.is-payable-debt-summary .dashboard-card-summary-label,
+.dashboard-card-summary-total.is-payable-debt-summary .dashboard-card-summary-amount {
+  color: #6d28d9;
+}
+
+.dashboard-card-summary-total.is-receivable-summary {
+  background-color: #dcfce7;
+  border-color: rgba(22, 163, 74, 0.2);
+}
+
+.dashboard-card-summary-total.is-receivable-summary .dashboard-card-summary-label,
+.dashboard-card-summary-total.is-receivable-summary .dashboard-card-summary-amount {
+  color: #15803d;
+}
+
+.pending-installment-card.is-debt-payable-card {
+  border-left-color: #7c3aed;
+}
+
+.pending-installment-card.is-debt-receivable-card {
+  border-left-color: #16a34a;
+}
+
+.pending-installment-icon-box.is-payable-debt-box {
+  background-color: #f3e8ff;
+  color: #7c3aed;
+  border-color: #e9d5ff;
+}
+
+.pending-installment-icon-box.is-receivable-box {
+  background-color: #dcfce7;
+  color: #16a34a;
+  border-color: #bbf7d0;
+}
+
+.btn-pay-installment.is-payable-debt-btn {
+  background: #ede9fe;
+  color: #6d28d9;
+  border-color: #c4b5fd;
+}
+
+.btn-pay-installment.is-payable-debt-btn:hover {
+  background: #ddd6fe;
+}
+
+.btn-pay-installment.is-receivable-btn {
+  background: #dcfce7;
+  color: #15803d;
+  border-color: #86efac;
+}
+
+.btn-pay-installment.is-receivable-btn:hover {
+  background: #bbf7d0;
+}

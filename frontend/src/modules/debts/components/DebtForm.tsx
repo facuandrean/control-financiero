@@ -1,8 +1,9 @@
-import { useEffect } from 'react';
+import { useEffect, useMemo } from 'react';
 import { Form, Input, Select, MessageInfo } from '../../../components/ui';
 import { useEntities } from '../../entities';
 import { useAccounts } from '../../accounts';
-import { getLocalDateString } from '../../../utils/date.utils';
+import { formatDisplayDate, getLocalDateString } from '../../../utils/date.utils';
+import { sortOptionsByLabel } from '../../../utils/sort.utils';
 import type { Debt } from '../../../types/debt.types';
 
 interface DebtFormProps {
@@ -36,14 +37,25 @@ export const DebtForm = ({
   useEffect(() => {
     fetchEntities();
     fetchAccounts();
-  }, [fetchEntities, fetchAccounts]);
 
-  const entityOptions = entities
-    .filter((e) => e.status === 'Active' || e.id === defaultValues?.entityID)
-    .map((e) => ({
-      value: e.id || '',
-      label: e.name,
-    }));
+    const modalEl = document.getElementById(modalId);
+    if (!modalEl) return;
+    const handleShow = () => {
+      fetchEntities();
+      fetchAccounts();
+    };
+    modalEl.addEventListener('show.bs.modal', handleShow);
+    return () => modalEl.removeEventListener('show.bs.modal', handleShow);
+  }, [fetchEntities, fetchAccounts, modalId]);
+
+  const entityOptions = sortOptionsByLabel(
+    entities
+      .filter((e) => e.status === 'Active' || e.id === defaultValues?.entityID)
+      .map((e) => ({
+        value: e.id || '',
+        label: e.name,
+      }))
+  );
 
   const typeOptions = [
     { value: 'Payable', label: 'Debo (Tengo que pagar)' },
@@ -57,20 +69,42 @@ export const DebtForm = ({
       minimumFractionDigits: 0,
     }).format(val);
 
-  const accountOptions = accounts
-    .filter((a) => a.status === 'Active')
-    .map((a) => ({
-      value: a.id,
-      label: `${a.bank} - ${a.name} (${formatCurrency(a.amount ?? 0)})`,
-    }));
+  const accountOptions = sortOptionsByLabel(
+    accounts
+      .filter((a) => a.status === 'Active')
+      .map((a) => ({
+        value: a.id,
+        label: `${a.bank} - ${a.name} (${formatCurrency(a.amount ?? 0)})`,
+      }))
+  );
 
   const today = getLocalDateString();
 
+  const formDefaultValues = useMemo(
+    () =>
+      defaultValues || {
+        entityID: '',
+        type: 'Payable',
+        amount: '',
+        installments: 1,
+        description: '',
+        date: today,
+        accountID: '',
+      },
+    [defaultValues, today]
+  );
+
   const handleFormSubmit = async (data: any) => {
-    // Verificar si existe una deuda abierta para esta entidad
+    // Verificar si existe una deuda abierta del mismo tipo para esta entidad
     const existingDebt = debts.find(
-      (d) => d.entityID === data.entityID && d.status !== 'Settled'
+      (d) =>
+        d.entityID === data.entityID &&
+        d.type === data.type &&
+        d.status !== 'Settled'
     );
+
+    const installmentsCount = Math.max(1, Number(data.installments) || 1);
+    const selectedDate = data.date || today;
 
     await onSubmit(
       {
@@ -79,7 +113,9 @@ export const DebtForm = ({
         amount: Number(data.amount || data.totalAmount || 0),
         initialAmount: Number(data.amount || data.totalAmount || 0),
         description: data.description || 'Cargo inicial',
-        date: data.date || today,
+        date: selectedDate,
+        installments: installmentsCount,
+        firstDueDate: installmentsCount > 1 ? selectedDate : undefined,
         // Una deuda nueva no se ata a una cuenta bancaria: los pagos se asocian luego desde la libreta
         accountID: existingDebt && data.accountID ? data.accountID : null,
       },
@@ -97,28 +133,33 @@ export const DebtForm = ({
       clearError={clearError}
       clearSuccess={clearSuccess}
       modalId={modalId}
-      defaultValues={
-        defaultValues || {
-          entityID: '',
-          type: 'Payable',
-          amount: '',
-          description: '',
-          date: today,
-          accountID: '',
-        }
-      }
+      defaultValues={formDefaultValues}
     >
       {({ control, errors, watch }) => {
         const selectedEntityID = watch('entityID');
+        const selectedType = watch('type');
+        const watchedAmount = Number(watch('amount')) || 0;
+        const watchedInstallments = Number(watch('installments')) || 1;
+        const watchedDate = watch('date') || today;
+
         const existingDebt = debts.find(
-          (d) => d.entityID === selectedEntityID && d.status !== 'Settled'
+          (d) =>
+            d.entityID === selectedEntityID &&
+            d.type === selectedType &&
+            d.status !== 'Settled'
         );
+
+        const isInstallmentPlan = watchedInstallments > 1;
+        const perInstallmentPreview =
+          isInstallmentPlan && watchedAmount > 0
+            ? Math.floor(watchedAmount / watchedInstallments)
+            : null;
 
         return (
           <>
             {existingDebt && (
               <MessageInfo
-                message="Ya existe una cuenta con esta persona. Este registro se añadirá como un nuevo cargo a su libreta"
+                message="Ya existe una cuenta abierta de este tipo con esta persona. Este registro se añadirá como un nuevo cargo a su libreta."
                 className="mb-3"
               />
             )}
@@ -150,24 +191,64 @@ export const DebtForm = ({
               name="amount"
               label={
                 existingDebt
-                  ? 'Monto del Cargo'
-                  : 'Monto Inicial de la Deuda'
+                  ? 'Monto Total del Cargo'
+                  : 'Monto Total Inicial de la Deuda'
               }
-              placeholder="Ej: 50000"
+              placeholder="Ej: 280000"
               type="number"
               control={control}
               rules={{
                 required: 'El monto es obligatorio',
                 min: { value: 1, message: 'El monto debe ser mayor a 0' },
+                validate: (val) =>
+                  Number.isInteger(Number(val)) || 'El monto debe ser un número entero',
               }}
               errors={errors}
             />
 
             <Input
               formID={formId}
+              name="installments"
+              label="Cantidad de Cuotas (1 = sin cuotas)"
+              placeholder="1"
+              type="number"
+              control={control}
+              rules={{
+                min: { value: 1, message: 'Mínimo 1 cuota' },
+                max: { value: 72, message: 'Máximo 72 cuotas' },
+                validate: (val) =>
+                  Number.isInteger(Number(val)) || 'La cantidad de cuotas debe ser entera',
+              }}
+              errors={errors}
+            />
+
+            {isInstallmentPlan && (
+              <p
+                className="text-muted"
+                style={{ fontSize: '0.8rem', marginTop: '-0.5rem', marginBottom: '0.85rem' }}
+              >
+                {perInstallmentPreview !== null ? (
+                  <>
+                    Se planificarán <strong>{watchedInstallments} cuotas</strong> mensuales de ~
+                    <strong>{formatCurrency(perInstallmentPreview)}</strong> a partir del{' '}
+                    <strong>{formatDisplayDate(watchedDate)}</strong> y aparecerán mes a mes en
+                    el Inicio.
+                  </>
+                ) : (
+                  <>
+                    Se planificarán <strong>{watchedInstallments} cuotas</strong> mensuales que
+                    aparecerán en el Inicio para registrar cada{' '}
+                    {selectedType === 'Receivable' ? 'cobro' : 'pago'}.
+                  </>
+                )}
+              </p>
+            )}
+
+            <Input
+              formID={formId}
               name="description"
               label="Descripción o Motivo"
-              placeholder="Ej: Préstamo personal, Arreglo del auto, Buzo comprado..."
+              placeholder="Ej: Compra con tarjeta de mamá, Préstamo personal..."
               type="text"
               control={control}
               rules={{
@@ -177,15 +258,17 @@ export const DebtForm = ({
               errors={errors}
             />
 
-            <Input
-              formID={formId}
-              name="date"
-              label="Fecha"
-              type="date"
-              control={control}
-              rules={{ required: 'La fecha es obligatoria' }}
-              errors={errors}
-            />
+            {(existingDebt || isInstallmentPlan) && (
+              <Input
+                formID={formId}
+                name="date"
+                label={isInstallmentPlan ? 'Fecha de la 1° cuota' : 'Fecha'}
+                type="date"
+                control={control}
+                rules={{ required: 'La fecha es obligatoria' }}
+                errors={errors}
+              />
+            )}
 
             {existingDebt && (
               <Select

@@ -34,9 +34,17 @@ import {
   type TransactionDetailData,
   type PayInstallmentTarget,
 } from '../modules/transactions';
-import { DebtForm, useDebts } from '../modules/debts';
+import {
+  DebtForm,
+  ModalPayDebtInstallment,
+  useDebts,
+  type PayDebtInstallmentTarget,
+} from '../modules/debts';
 import type { CreateTransactionDTO } from '../types/transaction.types';
-import type { PendingInstallmentItem } from '../types/dashboard.types';
+import type {
+  PendingInstallmentItem,
+  PendingDebtInstallmentItem,
+} from '../types/dashboard.types';
 import { cleanDateString } from '../utils/date.utils';
 
 import './dashboardPage.css';
@@ -87,6 +95,7 @@ export const DashboardPage = ({ section }: DashboardPageProps) => {
     loading: debtLoading,
     error: debtError,
     success: debtSuccess,
+    fetchDebts,
     createDebt,
     addMovement,
     clearError: clearDebtError,
@@ -104,15 +113,21 @@ export const DashboardPage = ({ section }: DashboardPageProps) => {
   // Installment payment state
   const [selectedInstallmentToPay, setSelectedInstallmentToPay] =
     useState<PayInstallmentTarget | null>(null);
+  const [selectedDebtInstallmentToPay, setSelectedDebtInstallmentToPay] =
+    useState<PayDebtInstallmentTarget | null>(null);
 
-  const loadData = useCallback(() => {
+  const loadSummary = useCallback(() => {
     fetchSummary(selectedMonth, selectedYear);
-    fetchAccounts();
-  }, [fetchSummary, fetchAccounts, selectedMonth, selectedYear]);
+  }, [fetchSummary, selectedMonth, selectedYear]);
 
   useEffect(() => {
-    loadData();
-  }, [loadData]);
+    loadSummary();
+  }, [loadSummary]);
+
+  useEffect(() => {
+    fetchAccounts();
+    fetchDebts();
+  }, [fetchAccounts, fetchDebts]);
 
   // Currency & Date formatters
   const formatCurrency = (val: number) =>
@@ -230,6 +245,8 @@ export const DashboardPage = ({ section }: DashboardPageProps) => {
         description: formData.description || 'Nuevo cargo',
         date: formData.date,
         accountID: formData.accountID || null,
+        installments: formData.installments || 1,
+        firstDueDate: formData.firstDueDate,
       });
     } else {
       isOk = await createDebt({
@@ -237,12 +254,15 @@ export const DashboardPage = ({ section }: DashboardPageProps) => {
         type: formData.type,
         initialAmount: formData.amount,
         description: formData.description,
+        installments: formData.installments || 1,
+        firstDueDate: formData.firstDueDate,
       });
     }
 
     if (isOk) {
       setIsDebtSuccessClosing(true);
       await fetchSummary(selectedMonth, selectedYear);
+      await fetchAccounts();
       setTimeout(() => {
         closeModal({ idModal: 'dashboard-debt-modal' });
         setIsDebtSuccessClosing(false);
@@ -260,6 +280,19 @@ export const DashboardPage = ({ section }: DashboardPageProps) => {
       accountID: installment.accountID,
     });
     openModal({ idModal: 'pay-installment-modal' });
+  };
+
+  const handleOpenPayDebtInstallmentModal = (inst: PendingDebtInstallmentItem) => {
+    setSelectedDebtInstallmentToPay({
+      id: inst.id,
+      debtID: inst.debtID,
+      debtType: inst.debtType,
+      entityName: inst.entityName,
+      description: inst.description,
+      amount: inst.amount,
+      dueDate: inst.dueDate,
+    });
+    openModal({ idModal: 'dashboard-pay-debt-installment-modal' });
   };
 
   const monthlyBalance = summary?.monthlyBalance ?? 0;
@@ -304,37 +337,98 @@ export const DashboardPage = ({ section }: DashboardPageProps) => {
     return Array.from(groupsMap.values());
   }, [summary?.pendingInstallments]);
 
-  // Filtro de tarjeta para cuotas pendientes
-  const [selectedPendingCardId, setSelectedPendingCardId] = useState<string>('all');
+  // Agrupar cuotas de deudas/cobros por deuda (debtID)
+  const groupedDebtInstallments = useMemo(() => {
+    if (!summary?.pendingDebtInstallments || summary.pendingDebtInstallments.length === 0) {
+      return [];
+    }
+
+    const groupsMap = new Map<
+      string,
+      {
+        filterKey: string;
+        debtID: string;
+        debtType: 'Payable' | 'Receivable';
+        entityName: string;
+        totalMonthAmount: number;
+        installments: PendingDebtInstallmentItem[];
+      }
+    >();
+
+    for (const inst of summary.pendingDebtInstallments) {
+      const key = inst.debtID;
+      if (!groupsMap.has(key)) {
+        groupsMap.set(key, {
+          filterKey: `debt:${inst.debtID}`,
+          debtID: inst.debtID,
+          debtType: inst.debtType,
+          entityName: inst.entityName,
+          totalMonthAmount: 0,
+          installments: [],
+        });
+      }
+      const group = groupsMap.get(key)!;
+      group.totalMonthAmount += inst.amount;
+      group.installments.push(inst);
+    }
+
+    return Array.from(groupsMap.values()).sort((a, b) =>
+      a.entityName.localeCompare(b.entityName, 'es', { sensitivity: 'base' })
+    );
+  }, [summary?.pendingDebtInstallments]);
+
+  // Filtro unificado (tarjetas + deudas/cobros en cuotas)
+  const [selectedPendingFilterKey, setSelectedPendingFilterKey] = useState<string>('all');
 
   useEffect(() => {
-    setSelectedPendingCardId('all');
+    setSelectedPendingFilterKey('all');
   }, [selectedMonth, selectedYear]);
 
+  const totalPendingSourcesCount =
+    groupedInstallmentsByCard.length + groupedDebtInstallments.length;
+
   useEffect(() => {
-    if (
-      selectedPendingCardId !== 'all' &&
-      !groupedInstallmentsByCard.some((g) => g.accountID === selectedPendingCardId)
-    ) {
-      setSelectedPendingCardId('all');
+    if (selectedPendingFilterKey === 'all') return;
+    const existsInCards = groupedInstallmentsByCard.some(
+      (g) => `card:${g.accountID}` === selectedPendingFilterKey
+    );
+    const existsInDebts = groupedDebtInstallments.some(
+      (g) => g.filterKey === selectedPendingFilterKey
+    );
+    if (!existsInCards && !existsInDebts) {
+      setSelectedPendingFilterKey('all');
     }
-  }, [groupedInstallmentsByCard, selectedPendingCardId]);
+  }, [groupedInstallmentsByCard, groupedDebtInstallments, selectedPendingFilterKey]);
 
   const filteredGroupedInstallments = useMemo(() => {
-    if (selectedPendingCardId === 'all') {
+    if (selectedPendingFilterKey === 'all') {
       return groupedInstallmentsByCard;
     }
     return groupedInstallmentsByCard.filter(
-      (g) => g.accountID === selectedPendingCardId
+      (g) => `card:${g.accountID}` === selectedPendingFilterKey
     );
-  }, [groupedInstallmentsByCard, selectedPendingCardId]);
+  }, [groupedInstallmentsByCard, selectedPendingFilterKey]);
+
+  const filteredGroupedDebtInstallments = useMemo(() => {
+    if (selectedPendingFilterKey === 'all') {
+      return groupedDebtInstallments;
+    }
+    return groupedDebtInstallments.filter(
+      (g) => g.filterKey === selectedPendingFilterKey
+    );
+  }, [groupedDebtInstallments, selectedPendingFilterKey]);
 
   const filteredInstallmentsCount = useMemo(() => {
-    return filteredGroupedInstallments.reduce(
+    const cardCount = filteredGroupedInstallments.reduce(
       (acc, g) => acc + g.installments.length,
       0
     );
-  }, [filteredGroupedInstallments]);
+    const debtCount = filteredGroupedDebtInstallments.reduce(
+      (acc, g) => acc + g.installments.length,
+      0
+    );
+    return cardCount + debtCount;
+  }, [filteredGroupedInstallments, filteredGroupedDebtInstallments]);
 
   return (
     <MainLayout
@@ -357,8 +451,8 @@ export const DashboardPage = ({ section }: DashboardPageProps) => {
 
       <div className="dashboard-page-container">
 
-        {/* SECCIÓN CONDICIONAL: CUOTAS PENDIENTES ESTE MES AGRUPADAS POR TARJETA */}
-        {groupedInstallmentsByCard.length > 0 && (
+        {/* SECCIÓN CONDICIONAL: CUOTAS PENDIENTES ESTE MES (TARJETAS + DEUDAS/COBROS) */}
+        {totalPendingSourcesCount > 0 && (
           <div className="dashboard-pending-installments-section">
             <div className="dashboard-pending-header">
               <div className="dashboard-pending-title-wrapper">
@@ -367,12 +461,12 @@ export const DashboardPage = ({ section }: DashboardPageProps) => {
               <div className="dashboard-pending-header-controls">
                 <select
                   className="dashboard-pending-card-filter"
-                  value={selectedPendingCardId}
-                  onChange={(e) => setSelectedPendingCardId(e.target.value)}
-                  aria-label="Filtrar por tarjeta de crédito"
+                  value={selectedPendingFilterKey}
+                  onChange={(e) => setSelectedPendingFilterKey(e.target.value)}
+                  aria-label="Filtrar cuotas pendientes"
                 >
                   <option value="all">
-                    Todas las tarjetas ({groupedInstallmentsByCard.length})
+                    Todas ({totalPendingSourcesCount})
                   </option>
                   {[...groupedInstallmentsByCard]
                     .sort((a, b) => {
@@ -392,13 +486,19 @@ export const DashboardPage = ({ section }: DashboardPageProps) => {
                         : cardGroup.cardName;
                       return (
                         <option
-                          key={cardGroup.accountID}
-                          value={cardGroup.accountID}
+                          key={`card:${cardGroup.accountID}`}
+                          value={`card:${cardGroup.accountID}`}
                         >
                           {label} ({cardGroup.installments.length})
                         </option>
                       );
                     })}
+                  {groupedDebtInstallments.map((debtGroup) => (
+                    <option key={debtGroup.filterKey} value={debtGroup.filterKey}>
+                      {debtGroup.debtType === 'Receivable' ? 'Cobro: ' : 'Deuda: '}
+                      {debtGroup.entityName} ({debtGroup.installments.length})
+                    </option>
+                  ))}
                 </select>
                 <span className="dashboard-pending-count-badge">
                   {filteredInstallmentsCount}{' '}
@@ -496,6 +596,120 @@ export const DashboardPage = ({ section }: DashboardPageProps) => {
                   </div>
                 </div>
               ))}
+
+              {/* GRUPOS DE CUOTAS DE DEUDAS Y COBROS */}
+              {filteredGroupedDebtInstallments.map((debtGroup) => {
+                const isReceivable = debtGroup.debtType === 'Receivable';
+                return (
+                  <div
+                    key={debtGroup.filterKey}
+                    className={`dashboard-card-installments-group ${
+                      isReceivable ? 'is-debt-receivable-group' : 'is-debt-payable-group'
+                    }`}
+                  >
+                    <div className="dashboard-card-installments-header">
+                      <div className="dashboard-card-info-main">
+                        <div className="dashboard-card-title-line">
+                          <BsReceiptCutoff
+                            className={`dashboard-card-header-icon ${
+                              isReceivable ? 'is-receivable-icon' : 'is-payable-debt-icon'
+                            }`}
+                          />
+                          <h3 className="dashboard-card-name">
+                            {debtGroup.entityName}
+                          </h3>
+                          <span
+                            className={`dashboard-debt-group-tag ${
+                              isReceivable ? 'is-receivable' : 'is-payable'
+                            }`}
+                          >
+                            {isReceivable ? 'A cobrar' : 'Deuda en cuotas'}
+                          </span>
+                        </div>
+                        <div className="dashboard-card-cycle-dates">
+                          {isReceivable
+                            ? 'Cuotas pendientes por cobrar este mes'
+                            : 'Cuotas pendientes a transferir / pagar este mes'}
+                        </div>
+                      </div>
+
+                      <div
+                        className={`dashboard-card-summary-total ${
+                          isReceivable ? 'is-receivable-summary' : 'is-payable-debt-summary'
+                        }`}
+                      >
+                        <span className="dashboard-card-summary-label">
+                          {isReceivable ? 'Total a cobrar' : 'Total a pagar'} (
+                          {debtGroup.installments.length}{' '}
+                          {debtGroup.installments.length === 1 ? 'cuota' : 'cuotas'}):
+                        </span>
+                        <strong className="dashboard-card-summary-amount">
+                          {formatCurrency(debtGroup.totalMonthAmount)}
+                        </strong>
+                      </div>
+                    </div>
+
+                    <div className="dashboard-pending-grid">
+                      {debtGroup.installments.map((inst) => (
+                        <div
+                          key={inst.id}
+                          className={`pending-installment-card ${
+                            isReceivable ? 'is-debt-receivable-card' : 'is-debt-payable-card'
+                          }`}
+                        >
+                          <div className="pending-installment-main">
+                            <div
+                              className={`pending-installment-icon-box ${
+                                isReceivable ? 'is-receivable-box' : 'is-payable-debt-box'
+                              }`}
+                            >
+                              <BsReceiptCutoff />
+                            </div>
+                            <div className="pending-installment-details">
+                              <h4
+                                className="pending-installment-desc"
+                                title={inst.description}
+                              >
+                                {inst.description}
+                              </h4>
+                              <div className="pending-installment-meta">
+                                <span className="pending-installment-card-name">
+                                  {inst.entityName}
+                                </span>
+                                <span className="pending-installment-separator">•</span>
+                                <span className="pending-installment-date">
+                                  Fecha: {formatDate(inst.dueDate)}
+                                </span>
+                              </div>
+                            </div>
+                          </div>
+
+                          <div className="pending-installment-right">
+                            <div className="pending-installment-amount-box">
+                              <span className="pending-installment-amount-label">
+                                Monto cuota
+                              </span>
+                              <span className="pending-installment-amount">
+                                {formatCurrency(inst.amount)}
+                              </span>
+                            </div>
+
+                            <button
+                              type="button"
+                              className={`btn-pay-installment ${
+                                isReceivable ? 'is-receivable-btn' : 'is-payable-debt-btn'
+                              }`}
+                              onClick={() => handleOpenPayDebtInstallmentModal(inst)}
+                            >
+                              {isReceivable ? 'Registrar cobro' : 'Pagar cuota'}
+                            </button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           </div>
         )}
@@ -997,7 +1211,7 @@ export const DashboardPage = ({ section }: DashboardPageProps) => {
         />
       </ModalPost>
 
-      {/* MODAL PAGO DE CUOTA */}
+      {/* MODAL PAGO DE CUOTA DE TARJETA */}
       <ModalPayInstallment
         id="pay-installment-modal"
         formId="pay-installment-form"
@@ -1008,6 +1222,20 @@ export const DashboardPage = ({ section }: DashboardPageProps) => {
           await fetchAccounts();
         }}
         onHidden={() => setSelectedInstallmentToPay(null)}
+      />
+
+      {/* MODAL PAGO / COBRO DE CUOTA DE DEUDA */}
+      <ModalPayDebtInstallment
+        id="dashboard-pay-debt-installment-modal"
+        formId="dashboard-pay-debt-installment-form"
+        installment={selectedDebtInstallmentToPay}
+        accounts={accounts}
+        onSuccess={async () => {
+          await fetchSummary(selectedMonth, selectedYear);
+          await fetchAccounts();
+          await fetchDebts();
+        }}
+        onHidden={() => setSelectedDebtInstallmentToPay(null)}
       />
 
       {/* MODAL DETALLES DE TRANSACCIÓN */}

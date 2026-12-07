@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BsInfoCircle } from 'react-icons/bs';
 import { BodyContent, BodyHeader } from '../components/layout';
 import { MainLayout } from '../components/layout/mainLayout/MainLayout';
@@ -6,17 +6,21 @@ import { ModalPost } from '../components/layout/modal/ModalPost';
 import { ModalConfirm } from '../components/layout/modal/ModalConfirm';
 import { Loading, Form, Input } from '../components/ui';
 import { useIsMobile } from '../hooks';
+import { useClear } from '../hooks/useClear';
 import {
   DebtMetrics,
   DebtCard,
   DebtForm,
   MovementForm,
   DebtLedgerView,
+  ModalPayDebtInstallment,
   useDebts,
+  type PayDebtInstallmentTarget,
 } from '../modules/debts';
+import { useAccounts } from '../modules/accounts';
 import { useAuthStore } from '../store';
 import { closeModal, openModal } from '../utils/modal.utils';
-import type { Debt, DebtMovement, CreateMovementDTO } from '../types/debt.types';
+import type { Debt, DebtInstallment, DebtMovement, CreateMovementDTO } from '../types/debt.types';
 
 import './debtsPage.css';
 
@@ -41,9 +45,13 @@ export const DebtsPage = ({ section }: DebtsPageProps) => {
     deleteDebt,
     addMovement,
     deleteMovement,
+    unpayDebtInstallment,
+    deleteInstallmentPlan,
     clearError,
     clearSuccess,
   } = useDebts();
+
+  const { accounts, fetchAccounts } = useAccounts();
 
   const [activeFilter, setActiveFilter] = useState<FilterType>('all');
   const [searchTerm, setSearchTerm] = useState('');
@@ -52,13 +60,65 @@ export const DebtsPage = ({ section }: DebtsPageProps) => {
   const [movementModalType, setMovementModalType] = useState<'CHARGE' | 'PAYMENT'>('CHARGE');
   const [movementToDelete, setMovementToDelete] = useState<DebtMovement | null>(null);
   const [editingInitialDebt, setEditingInitialDebt] = useState<Debt | null>(null);
+  const [installmentToPay, setInstallmentToPay] = useState<PayDebtInstallmentTarget | null>(null);
+  const [planToDelete, setPlanToDelete] = useState<{
+    planGroupId: string;
+    title: string;
+    hasChargeMovement: boolean;
+  } | null>(null);
 
-  const [isSuccessClosing, setIsSuccessClosing] = useState(false);
-  const [isMovementDeleteClosing, setIsMovementDeleteClosing] = useState(false);
+  const [closingModalId, setClosingModalId] = useState<string | null>(null);
+  const [ledgerError, setLedgerError] = useState<string | null>(null);
+  const [ledgerSuccess, setLedgerSuccess] = useState<string | null>(null);
+  const closeTimersRef = useRef<Record<string, number>>({});
+
+  const clearLedgerError = useCallback(() => setLedgerError(null), []);
+  const clearLedgerSuccess = useCallback(() => setLedgerSuccess(null), []);
+  useClear({ message: ledgerError, clearMessage: clearLedgerError, time: 5000 });
+  useClear({ message: ledgerSuccess, clearMessage: clearLedgerSuccess, time: 4000 });
+
+  const clearModalTimer = useCallback((modalId: string) => {
+    const timerId = closeTimersRef.current[modalId];
+    if (timerId !== undefined) {
+      window.clearTimeout(timerId);
+      delete closeTimersRef.current[modalId];
+    }
+  }, []);
+
+  const scheduleModalClose = useCallback(
+    (modalId: string) => {
+      clearModalTimer(modalId);
+      setClosingModalId(modalId);
+      closeTimersRef.current[modalId] = window.setTimeout(() => {
+        delete closeTimersRef.current[modalId];
+        closeModal({ idModal: modalId });
+        setClosingModalId((prev) => (prev === modalId ? null : prev));
+      }, 1000);
+    },
+    [clearModalTimer]
+  );
+
+  useEffect(() => {
+    return () => {
+      Object.values(closeTimersRef.current).forEach((timerId) =>
+        window.clearTimeout(timerId)
+      );
+      closeTimersRef.current = {};
+    };
+  }, []);
+
+  const editInitialDefaultValues = useMemo(
+    () => ({
+      initialAmount: editingInitialDebt?.initialAmount ?? 0,
+      description: editingInitialDebt?.description || '',
+    }),
+    [editingInitialDebt]
+  );
 
   useEffect(() => {
     fetchDebts();
-  }, [fetchDebts]);
+    fetchAccounts();
+  }, [fetchDebts, fetchAccounts]);
 
   // Mantener selectedDebt y selectedDebtForLedger sincronizados cuando se actualice la lista de deudas
   useEffect(() => {
@@ -108,6 +168,8 @@ export const DebtsPage = ({ section }: DebtsPageProps) => {
         description: formData.description || 'Nuevo cargo',
         date: formData.date,
         accountID: formData.accountID || null,
+        installments: formData.installments || 1,
+        firstDueDate: formData.firstDueDate,
       });
     } else {
       isOk = await createDebt({
@@ -115,15 +177,14 @@ export const DebtsPage = ({ section }: DebtsPageProps) => {
         type: formData.type,
         initialAmount: formData.amount,
         description: formData.description,
+        installments: formData.installments || 1,
+        firstDueDate: formData.firstDueDate,
       });
     }
 
     if (isOk) {
-      setIsSuccessClosing(true);
-      setTimeout(() => {
-        closeModal({ idModal: 'debt-create-modal' });
-        setIsSuccessClosing(false);
-      }, 1000);
+      await fetchAccounts();
+      scheduleModalClose('debt-create-modal');
     }
   };
 
@@ -148,15 +209,14 @@ export const DebtsPage = ({ section }: DebtsPageProps) => {
     if (!targetDebt?.id) return;
     const isOk = await addMovement(targetDebt.id, data);
     if (isOk) {
-      setIsSuccessClosing(true);
-      setTimeout(() => {
-        closeModal({ idModal: 'debt-movement-modal' });
-        setIsSuccessClosing(false);
-      }, 1000);
+      await fetchAccounts();
+      scheduleModalClose('debt-movement-modal');
     }
   };
 
   const handleMovementModalHidden = () => {
+    clearModalTimer('debt-movement-modal');
+    setClosingModalId((prev) => (prev === 'debt-movement-modal' ? null : prev));
     clearError();
     clearSuccess();
   };
@@ -172,15 +232,14 @@ export const DebtsPage = ({ section }: DebtsPageProps) => {
     if (!movementToDelete?.id) return;
     const isOk = await deleteMovement(movementToDelete.id);
     if (isOk) {
-      setIsMovementDeleteClosing(true);
-      setTimeout(() => {
-        closeModal({ idModal: 'movement-delete-modal' });
-        setIsMovementDeleteClosing(false);
-      }, 1000);
+      await fetchAccounts();
+      scheduleModalClose('movement-delete-modal');
     }
   };
 
   const handleMovementDeleteModalHidden = () => {
+    clearModalTimer('movement-delete-modal');
+    setClosingModalId((prev) => (prev === 'movement-delete-modal' ? null : prev));
     setMovementToDelete(null);
     clearError();
     clearSuccess();
@@ -190,11 +249,8 @@ export const DebtsPage = ({ section }: DebtsPageProps) => {
     if (!selectedDebt?.id) return;
     const isOk = await deleteDebt(selectedDebt.id);
     if (isOk) {
-      setIsSuccessClosing(true);
-      setTimeout(() => {
-        closeModal({ idModal: 'debt-delete-modal' });
-        setIsSuccessClosing(false);
-      }, 1000);
+      await fetchAccounts();
+      scheduleModalClose('debt-delete-modal');
     }
   };
 
@@ -205,22 +261,68 @@ export const DebtsPage = ({ section }: DebtsPageProps) => {
     openModal({ idModal: 'debt-edit-initial-modal' });
   };
 
-  const handleUpdateInitialSubmit = async (formData: { initialAmount: any }) => {
+  const handleUpdateInitialSubmit = async (formData: {
+    initialAmount: any;
+    description?: string;
+  }) => {
     if (!editingInitialDebt?.id) return;
     const isOk = await updateDebt(editingInitialDebt.id, {
       initialAmount: Number(formData.initialAmount),
+      description: formData.description?.trim() || null,
     });
     if (isOk) {
-      setIsSuccessClosing(true);
-      await fetchDebts();
-      setTimeout(() => {
-        closeModal({ idModal: 'debt-edit-initial-modal' });
-        setIsSuccessClosing(false);
-      }, 1000);
+      scheduleModalClose('debt-edit-initial-modal');
+    }
+  };
+
+  const handleOpenPayDebtInstallment = (inst: DebtInstallment, debt: Debt) => {
+    setInstallmentToPay({
+      id: inst.id,
+      debtID: debt.id,
+      debtType: debt.type,
+      entityName: debt.entity?.name || 'Entidad',
+      description: inst.description,
+      amount: inst.amount,
+      dueDate: inst.dueDate,
+    });
+    openModal({ idModal: 'debt-pay-installment-modal' });
+  };
+
+  const handleUnpayDebtInstallment = async (inst: DebtInstallment) => {
+    clearLedgerError();
+    clearLedgerSuccess();
+    const res = await unpayDebtInstallment(inst.id);
+    if (res.ok) {
+      setLedgerSuccess('¡Registro de cuota deshecho correctamente!');
+      await fetchAccounts();
+    } else {
+      setLedgerError(res.error || 'Error al deshacer el registro de la cuota');
+    }
+  };
+
+  const handleRequestDeletePlan = (
+    planGroupId: string,
+    title: string,
+    hasChargeMovement: boolean
+  ) => {
+    setPlanToDelete({ planGroupId, title, hasChargeMovement });
+    clearError();
+    clearSuccess();
+    openModal({ idModal: 'debt-delete-plan-modal' });
+  };
+
+  const handleConfirmDeletePlan = async () => {
+    if (!planToDelete) return;
+    const isOk = await deleteInstallmentPlan(planToDelete.planGroupId);
+    if (isOk) {
+      await fetchAccounts();
+      scheduleModalClose('debt-delete-plan-modal');
     }
   };
 
   const handleEditInitialModalHidden = () => {
+    clearModalTimer('debt-edit-initial-modal');
+    setClosingModalId((prev) => (prev === 'debt-edit-initial-modal' ? null : prev));
     setEditingInitialDebt(null);
     clearError();
     clearSuccess();
@@ -242,6 +344,12 @@ export const DebtsPage = ({ section }: DebtsPageProps) => {
           onOpenPaymentModal={handleOpenPaymentModal}
           onRequestDeleteMovement={handleRequestDeleteMovement}
           onEditInitialAmount={handleOpenEditInitialAmount}
+          onPayInstallment={handleOpenPayDebtInstallment}
+          onUnpayInstallment={handleUnpayDebtInstallment}
+          onRequestDeletePlan={handleRequestDeletePlan}
+          actionLoading={loading}
+          feedbackError={ledgerError}
+          feedbackSuccess={ledgerSuccess}
         />
       ) : (
         <>
@@ -346,10 +454,12 @@ export const DebtsPage = ({ section }: DebtsPageProps) => {
         title="Nueva Deuda o Cuenta por Cobrar"
         id="debt-create-modal"
         formId="debt-create-form"
-        loading={loading || isSuccessClosing}
+        loading={loading || closingModalId === 'debt-create-modal'}
         clearError={clearError}
         clearSuccess={clearSuccess}
         onHidden={() => {
+          clearModalTimer('debt-create-modal');
+          setClosingModalId((prev) => (prev === 'debt-create-modal' ? null : prev));
           clearError();
           clearSuccess();
         }}
@@ -367,21 +477,28 @@ export const DebtsPage = ({ section }: DebtsPageProps) => {
         />
       </ModalPost>
 
-      {/* MODAL REGISTRAR MOVIMIENTO (CARGO O PAGO) */}
+      {/* MODAL REGISTRAR MOVIMIENTO (CARGO O PAGO/COBRO) */}
       <ModalPost
         title={
           movementModalType === 'CHARGE'
             ? 'Añadir Nuevo Cargo'
-            : 'Registrar Pago de Deuda'
+            : activeDebtForMovement?.type === 'Receivable'
+              ? 'Registrar Cobro'
+              : 'Registrar Pago de Deuda'
         }
         id="debt-movement-modal"
         formId="debt-movement-form"
-        loading={loading || isSuccessClosing}
+        loading={loading || closingModalId === 'debt-movement-modal'}
         clearError={clearError}
         clearSuccess={clearSuccess}
         onHidden={handleMovementModalHidden}
         buttonSubmit={{
-          label: movementModalType === 'CHARGE' ? 'Añadir Cargo' : 'Registrar Pago',
+          label:
+            movementModalType === 'CHARGE'
+              ? 'Añadir Cargo'
+              : activeDebtForMovement?.type === 'Receivable'
+                ? 'Registrar Cobro'
+                : 'Registrar Pago',
           labelLoading: 'Guardando...',
           className:
             movementModalType === 'CHARGE'
@@ -412,7 +529,7 @@ export const DebtsPage = ({ section }: DebtsPageProps) => {
       <ModalConfirm
         id="movement-delete-modal"
         title="Eliminar Movimiento"
-        loading={loading || isMovementDeleteClosing}
+        loading={loading || closingModalId === 'movement-delete-modal'}
         isProcessing={loading}
         errorMessage={error || undefined}
         successMessage={success || undefined}
@@ -436,7 +553,9 @@ export const DebtsPage = ({ section }: DebtsPageProps) => {
               style={{ fontSize: '0.85rem' }}
             >
               <BsInfoCircle size={16} className="flex-shrink-0" />
-              Si este movimiento afectó una cuenta bancaria, se revertirá su saldo automáticamente.
+              {movementToDelete.type === 'CHARGE'
+                ? 'Si este cargo tiene un plan de cuotas o afectó una cuenta bancaria, también se eliminará el plan y se revertirán sus pagos y saldos automáticamente.'
+                : 'Si este movimiento afectó una cuenta bancaria o corresponde a una cuota, se revertirá el saldo y la cuota volverá a quedar pendiente.'}
             </p>
           </>
         )}
@@ -446,12 +565,14 @@ export const DebtsPage = ({ section }: DebtsPageProps) => {
       <ModalConfirm
         id="debt-delete-modal"
         title="Eliminar Cuenta de Deuda"
-        loading={loading || isSuccessClosing}
+        loading={loading || closingModalId === 'debt-delete-modal'}
         isProcessing={loading}
         errorMessage={error || undefined}
         successMessage={success || undefined}
         clearError={clearError}
         onHidden={() => {
+          clearModalTimer('debt-delete-modal');
+          setClosingModalId((prev) => (prev === 'debt-delete-modal' ? null : prev));
           if (selectedDebtForLedger?.id === selectedDebt?.id) {
             setSelectedDebtForLedger(null);
           }
@@ -480,17 +601,17 @@ export const DebtsPage = ({ section }: DebtsPageProps) => {
         )}
       </ModalConfirm>
 
-      {/* MODAL EDITAR MONTO INICIAL DE DEUDA */}
+      {/* MODAL EDITAR MONTO INICIAL Y DESCRIPCIÓN DE DEUDA */}
       <ModalPost
-        title="Corregir Monto Inicial de Deuda"
+        title="Editar Registro Inicial de Deuda"
         id="debt-edit-initial-modal"
         formId="debt-edit-initial-form"
-        loading={loading || isSuccessClosing}
+        loading={loading || closingModalId === 'debt-edit-initial-modal'}
         clearError={clearError}
         clearSuccess={clearSuccess}
         onHidden={handleEditInitialModalHidden}
         buttonSubmit={{
-          label: 'Guardar Monto',
+          label: 'Guardar Cambios',
           labelLoading: 'Guardando...',
           className: 'btn-submit-post',
           disabled: false,
@@ -499,6 +620,7 @@ export const DebtsPage = ({ section }: DebtsPageProps) => {
       >
         {editingInitialDebt && (
           <Form
+            key={editingInitialDebt.id}
             formId="debt-edit-initial-form"
             onSubmit={handleUpdateInitialSubmit}
             loading={loading}
@@ -507,9 +629,7 @@ export const DebtsPage = ({ section }: DebtsPageProps) => {
             clearError={clearError}
             clearSuccess={clearSuccess}
             modalId="debt-edit-initial-modal"
-            defaultValues={{
-              initialAmount: editingInitialDebt.initialAmount ?? 0,
-            }}
+            defaultValues={editInitialDefaultValues}
           >
             {({ control, errors }) => (
               <>
@@ -560,6 +680,19 @@ export const DebtsPage = ({ section }: DebtsPageProps) => {
                   errors={errors}
                 />
 
+                <Input
+                  formID="debt-edit-initial-form"
+                  name="description"
+                  label="Descripción / Motivo Inicial"
+                  placeholder="Ej: Compra en cuotas con tarjeta de mamá..."
+                  type="text"
+                  control={control}
+                  rules={{
+                    maxLength: { value: 255, message: 'Máximo 255 caracteres' },
+                  }}
+                  errors={errors}
+                />
+
                 <p
                   className="text-muted mt-2 d-flex align-items-center gap-2"
                   style={{ fontSize: '0.85rem' }}
@@ -572,6 +705,60 @@ export const DebtsPage = ({ section }: DebtsPageProps) => {
           </Form>
         )}
       </ModalPost>
+
+      {/* MODAL PAGAR / COBRAR CUOTA DE DEUDA */}
+      <ModalPayDebtInstallment
+        id="debt-pay-installment-modal"
+        formId="debt-pay-installment-form"
+        installment={installmentToPay}
+        accounts={accounts}
+        onSuccess={async () => {
+          await fetchDebts();
+          await fetchAccounts();
+        }}
+        onHidden={() => setInstallmentToPay(null)}
+      />
+
+      {/* MODAL CONFIRMAR ELIMINACIÓN DE PLAN DE CUOTAS */}
+      <ModalConfirm
+        id="debt-delete-plan-modal"
+        title="Eliminar Plan de Cuotas"
+        loading={loading || closingModalId === 'debt-delete-plan-modal'}
+        isProcessing={loading}
+        errorMessage={error || undefined}
+        successMessage={success || undefined}
+        clearError={clearError}
+        clearSuccess={clearSuccess}
+        onHidden={() => {
+          clearModalTimer('debt-delete-plan-modal');
+          setClosingModalId((prev) => (prev === 'debt-delete-plan-modal' ? null : prev));
+          setPlanToDelete(null);
+          clearError();
+          clearSuccess();
+        }}
+        buttonLabel="Eliminar Plan"
+        buttonLabelLoading="Eliminando..."
+        confirmButtonClass="btn btn-danger"
+        onConfirm={handleConfirmDeletePlan}
+      >
+        {planToDelete && (
+          <>
+            <p>
+              ¿Estás seguro de que querés eliminar el plan de cuotas{' '}
+              <strong>"{planToDelete.title}"</strong>?
+            </p>
+            <p
+              className="text-muted mb-0 mt-1 d-flex align-items-center gap-2"
+              style={{ fontSize: '0.85rem' }}
+            >
+              <BsInfoCircle size={16} className="flex-shrink-0" />
+              {planToDelete.hasChargeMovement
+                ? 'Se cancelará el cargo completo, se eliminarán todas sus cuotas y se reembolsarán automáticamente las cuotas ya pagadas o cobradas.'
+                : 'Se eliminará el cronograma de cuotas y se revertirán las cuotas ya pagadas o cobradas. El monto inicial de la libreta se conservará (podés editarlo desde el lápiz si lo necesitás).'}
+            </p>
+          </>
+        )}
+      </ModalConfirm>
     </MainLayout>
   );
 };

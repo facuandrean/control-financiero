@@ -8,6 +8,10 @@ const debts_validators_1 = require("./debts.validators");
 const router = (0, express_1.Router)();
 // Todas las rutas requieren estar autenticado
 router.use(auth_middleware_1.authMiddleware);
+// Rutas de Cuotas de Deuda (antes de /:id para evitar colisiones)
+router.post("/installments/:installmentId/pay", (0, validate_middleware_1.validate)(debts_validators_1.payDebtInstallmentSchema), debts_controller_1.debtController.payDebtInstallment);
+router.post("/installments/:installmentId/unpay", debts_controller_1.debtController.unpayDebtInstallment);
+router.delete("/installment-plans/:planGroupId", debts_controller_1.debtController.deleteInstallmentPlan);
 // Rutas de Deudas
 router.get("/", debts_controller_1.debtController.getAllDebts);
 router.get("/:id", debts_controller_1.debtController.getDebtById);

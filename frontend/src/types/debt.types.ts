@@ -16,6 +16,22 @@ export interface DebtMovement {
   createdAt?: string;
 }
 
+export interface DebtInstallment {
+  id: string;
+  debtID: string;
+  planGroupId: string;
+  installmentNumber: number;
+  totalInstallments: number;
+  amount: number;
+  description: string;
+  dueDate: string;
+  status: 'pending' | 'paid';
+  chargeMovementID?: string | null;
+  paymentMovementID?: string | null;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
 // Alias de retrocompatibilidad
 export type DebtPayment = DebtMovement;
 
@@ -34,11 +50,12 @@ export interface Debt {
   totalCharges?: number;
   totalPayments?: number;
   movements?: DebtMovement[];
+  installments?: DebtInstallment[];
   // Campos de compatibilidad y conveniencia
   totalAmount?: number;
   totalPaid?: number;
   paidAmount?: number;
-  description?: string;
+  description?: string | null;
   dueDate?: string | null;
   payments?: DebtMovement[];
 }
@@ -49,11 +66,14 @@ export interface CreateDebtDTO {
   initialAmount?: number;
   description?: string;
   amount?: number;
+  installments?: number;
+  firstDueDate?: string;
 }
 
 export interface UpdateDebtDTO {
   status?: DebtStatus;
   initialAmount?: number;
+  description?: string | null;
 }
 
 export interface CreateMovementDTO {
@@ -62,6 +82,8 @@ export interface CreateMovementDTO {
   description: string;
   date: string;
   accountID?: string | null;
+  installments?: number;
+  firstDueDate?: string;
 }
 
 export interface CreateDebtPaymentDTO {

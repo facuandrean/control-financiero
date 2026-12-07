@@ -3,7 +3,7 @@ import { transactions } from "./transactions.schema";
 import { accounts } from "../accounts/accounts.schema";
 import { categories } from "../categories/categories.schema";
 import { entities } from "../entities/entities.schema";
-import { debts, debtMovements } from "../debts/debts.schema";
+import { debts, debtMovements, debtInstallments } from "../debts/debts.schema";
 import { AppError } from "../../core/utils/AppError";
 import {
   CreateTransactionInput,
@@ -72,6 +72,85 @@ const getTodayDateStr = (): string => {
   const m = String(argDate.getMonth() + 1).padStart(2, "0");
   const d = String(argDate.getDate()).padStart(2, "0");
   return `${y}-${m}-${d}`;
+};
+
+const cleanupLinkedDebtMovement = async (
+  tx: Parameters<Parameters<typeof db.transaction>[0]>[0],
+  linked: typeof debtMovements.$inferSelect
+): Promise<void> => {
+  if (linked.type === "PAYMENT") {
+    await tx
+      .update(debtInstallments)
+      .set({
+        status: "pending",
+        paymentMovementID: null,
+        updatedAt: sql`datetime('now', '-3 hours')`,
+      })
+      .where(eq(debtInstallments.paymentMovementID, linked.id));
+  } else if (linked.type === "CHARGE") {
+    const linkedInstallments = await tx
+      .select()
+      .from(debtInstallments)
+      .where(eq(debtInstallments.chargeMovementID, linked.id))
+      .all();
+
+    for (const inst of linkedInstallments) {
+      if (inst.paymentMovementID) {
+        const payMovement = await tx
+          .select()
+          .from(debtMovements)
+          .where(eq(debtMovements.id, inst.paymentMovementID))
+          .get();
+
+        if (payMovement) {
+          if (payMovement.transactionID) {
+            const payTx = await tx
+              .select()
+              .from(transactions)
+              .where(eq(transactions.id, payMovement.transactionID))
+              .get();
+
+            if (payTx) {
+              const payAcc = await tx
+                .select()
+                .from(accounts)
+                .where(eq(accounts.id, payTx.accountID))
+                .get();
+
+              if (payAcc) {
+                const isCard = isCreditCard(payAcc.type, payAcc.tag);
+                const restoredBalance = isCard
+                  ? payTx.type === "Expense"
+                    ? (payAcc.amount ?? 0) - payTx.amount
+                    : (payAcc.amount ?? 0) + payTx.amount
+                  : payTx.type === "Expense"
+                    ? (payAcc.amount ?? 0) + payTx.amount
+                    : (payAcc.amount ?? 0) - payTx.amount;
+
+                await tx
+                  .update(accounts)
+                  .set({
+                    amount: restoredBalance,
+                    updatedAt: sql`datetime('now', '-3 hours')`,
+                  })
+                  .where(eq(accounts.id, payAcc.id));
+              }
+
+              await tx.delete(transactions).where(eq(transactions.id, payTx.id));
+            }
+          }
+
+          await tx.delete(debtMovements).where(eq(debtMovements.id, payMovement.id));
+        }
+      }
+    }
+
+    if (linkedInstallments.length > 0) {
+      await tx
+        .delete(debtInstallments)
+        .where(eq(debtInstallments.chargeMovementID, linked.id));
+    }
+  }
 };
 
 export const transactionService = {
@@ -862,6 +941,8 @@ export const transactionService = {
             .all();
 
           for (const linked of linkedMovements) {
+            await cleanupLinkedDebtMovement(tx, linked);
+
             await tx
               .delete(debtMovements)
               .where(eq(debtMovements.id, linked.id));
@@ -1024,6 +1105,8 @@ export const transactionService = {
         .all();
 
       for (const linked of linkedMovements) {
+        await cleanupLinkedDebtMovement(tx, linked);
+
         await tx
           .delete(debtMovements)
           .where(eq(debtMovements.id, linked.id));

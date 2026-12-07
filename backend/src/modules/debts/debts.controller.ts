@@ -6,11 +6,14 @@ import {
   UpdateDebtDTO,
   CreateMovementDTO,
   CreateDebtPaymentDTO,
+  PayDebtInstallmentDTO,
 } from "./debts.types";
 import {
   createDebtSchema,
+  updateDebtSchema,
   createMovementSchema,
   createDebtPaymentSchema,
+  payDebtInstallmentSchema,
 } from "./debts.validators";
 
 export const debtController = {
@@ -50,7 +53,7 @@ export const debtController = {
     try {
       const id = req.params.id as string;
       const userID = req.user.id;
-      const data: UpdateDebtDTO = req.body;
+      const data: UpdateDebtDTO = updateDebtSchema.parse(req.body);
       const updatedDebt = await debtService.updateDebt(id, userID, data);
       return sendSuccess(res, updatedDebt, "Deuda actualizada con éxito");
     } catch (error) {
@@ -96,6 +99,40 @@ export const debtController = {
     }
   },
 
+  payDebtInstallment: async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const installmentId = req.params.installmentId as string;
+      const userID = req.user.id;
+      const data: PayDebtInstallmentDTO = payDebtInstallmentSchema.parse(req.body);
+      const result = await debtService.payDebtInstallment(installmentId, userID, data);
+      return sendSuccess(res, result, "Cuota de deuda registrada con éxito", 200);
+    } catch (error) {
+      next(error);
+    }
+  },
+
+  unpayDebtInstallment: async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const installmentId = req.params.installmentId as string;
+      const userID = req.user.id;
+      const result = await debtService.unpayDebtInstallment(installmentId, userID);
+      return sendSuccess(res, result, "Pago/cobro de cuota deshecho con éxito", 200);
+    } catch (error) {
+      next(error);
+    }
+  },
+
+  deleteInstallmentPlan: async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const planGroupId = req.params.planGroupId as string;
+      const userID = req.user.id;
+      const result = await debtService.deleteInstallmentPlan(planGroupId, userID);
+      return sendSuccess(res, result, "Plan de cuotas eliminado con éxito", 200);
+    } catch (error) {
+      next(error);
+    }
+  },
+
   // Handler para soportar compatibilidad con rutas legadas de pago
   addLegacyPayment: async (req: Request, res: Response, next: NextFunction) => {
     try {
@@ -108,6 +145,7 @@ export const debtController = {
         description: legacyData.notes || "Pago de deuda",
         date: legacyData.date || new Date().toISOString().split("T")[0],
         accountID: legacyData.accountID || undefined,
+        installments: 1,
       };
       const result = await debtService.addMovement(debtID, userID, movementPayload);
       return sendSuccess(res, result, "Pago registrado con éxito", 201);
