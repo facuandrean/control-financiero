@@ -1,5 +1,12 @@
-import React, { useEffect, useMemo } from 'react';
-import { BsArrowLeft, BsTrash, BsPencil, BsCalendarCheck, BsArrowCounterclockwise } from 'react-icons/bs';
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  BsArrowLeft,
+  BsTrash,
+  BsPencil,
+  BsCalendarCheck,
+  BsArrowCounterclockwise,
+  BsChevronDown,
+} from 'react-icons/bs';
 import { BodyContent } from '../../../components/layout';
 import { MessageError, MessageSuccess } from '../../../components/ui';
 import type { Debt, DebtInstallment, DebtMovement } from '../../../types/debt.types';
@@ -17,6 +24,7 @@ interface DebtLedgerViewProps {
   onUnpayInstallment?: (installment: DebtInstallment) => void;
   onRequestDeletePlan?: (planGroupId: string, planTitle: string, hasChargeMovement: boolean) => void;
   actionLoading?: boolean;
+  unpayingInstallmentId?: string | null;
   feedbackError?: string | null;
   feedbackSuccess?: string | null;
 }
@@ -32,6 +40,7 @@ export const DebtLedgerView: React.FC<DebtLedgerViewProps> = ({
   onUnpayInstallment,
   onRequestDeletePlan,
   actionLoading = false,
+  unpayingInstallmentId = null,
   feedbackError = null,
   feedbackSuccess = null,
 }) => {
@@ -97,6 +106,37 @@ export const DebtLedgerView: React.FC<DebtLedgerViewProps> = ({
   const isSettled = debt.status === 'Settled' || balance <= 0;
   const isReceivable = debt.type === 'Receivable';
 
+  const withInstallmentsSuffix = (text: string, hasPlan: boolean) => {
+    if (!hasPlan) return text;
+    if (/\(en cuotas\)/i.test(text)) return text;
+    return `${text} (en cuotas)`;
+  };
+
+  const hasInitialInstallmentPlan = useMemo(
+    () => (debt.installments || []).some((inst) => !inst.chargeMovementID),
+    [debt.installments]
+  );
+
+  const chargeIdsWithInstallments = useMemo(() => {
+    const ids = new Set<string>();
+    for (const inst of debt.installments || []) {
+      if (inst.chargeMovementID) {
+        ids.add(inst.chargeMovementID);
+      }
+    }
+    return ids;
+  }, [debt.installments]);
+
+  const initialDescriptionBase =
+    debt.description?.trim() ||
+    (debt.type === 'Receivable'
+      ? 'Creación de la cuenta a cobrar'
+      : 'Creación de la cuenta a pagar');
+  const initialDescriptionDisplay = withInstallmentsSuffix(
+    initialDescriptionBase,
+    hasInitialInstallmentPlan
+  );
+
   const installmentPlans = useMemo(() => {
     const raw = debt.installments || [];
     if (raw.length === 0) return [];
@@ -142,46 +182,95 @@ export const DebtLedgerView: React.FC<DebtLedgerViewProps> = ({
     }));
   }, [debt.installments]);
 
+  const [plansFilter, setPlansFilter] = useState<'pending' | 'settled'>('pending');
+  const [expandedPlans, setExpandedPlans] = useState<Record<string, boolean>>({});
+
+  const pendingPlans = useMemo(
+    () =>
+      installmentPlans.filter(
+        (plan) => plan.remainingAmount > 0 && plan.paidCount < plan.totalInstallments
+      ),
+    [installmentPlans]
+  );
+
+  const settledPlans = useMemo(
+    () =>
+      installmentPlans.filter(
+        (plan) => plan.remainingAmount <= 0 || plan.paidCount >= plan.totalInstallments
+      ),
+    [installmentPlans]
+  );
+
+  const visiblePlans = plansFilter === 'pending' ? pendingPlans : settledPlans;
+
+  const isPlanExpanded = (planGroupId: string, index: number) => {
+    const key = `${debt.id}:${plansFilter}:${planGroupId}`;
+    if (key in expandedPlans) {
+      return expandedPlans[key];
+    }
+    if (plansFilter === 'settled') return false;
+    return visiblePlans.length <= 2 ? true : index === 0;
+  };
+
+  const togglePlanExpanded = (planGroupId: string, index: number) => {
+    const key = `${debt.id}:${plansFilter}:${planGroupId}`;
+    const currentlyExpanded = isPlanExpanded(planGroupId, index);
+    setExpandedPlans((prev) => ({
+      ...prev,
+      [key]: !currentlyExpanded,
+    }));
+  };
+
   return (
     <div className="debt-ledger-view">
       {/* 1. ENCABEZADO Y NAVEGACIÓN */}
-      <div className="debt-ledger-header">
-        <div className="debt-ledger-header-info">
-          <button
-            type="button"
-            className="btn btn-link text-decoration-none p-0 mb-2 btn-back-to-debts"
-            onClick={onBack}
-          >
-            <BsArrowLeft className="me-1" /> Volver a Deudas y Cobros
-          </button>
-          <div className="debt-ledger-title-group">
-            <h1 className="debt-ledger-title">Cuenta de {debt.entity?.name || 'Sin entidad'}</h1>
-            <span
-              className={`debt-type-pill ${debt.type === 'Receivable' ? 'pill-receivable' : 'pill-payable'
-                }`}
+      <BodyContent className="debt-ledger-header-box">
+        <div className="debt-ledger-header">
+          <div className="debt-ledger-header-info">
+            <button
+              type="button"
+              className="btn btn-link text-decoration-none p-0 btn-back-to-debts"
+              onClick={onBack}
             >
-              {debt.type === 'Receivable' ? 'ME DEBE' : 'YO LE DEBO'}
-            </span>
+              <BsArrowLeft className="me-1" /> Volver a Deudas y Cobros
+            </button>
+            <div className="debt-ledger-title-group">
+              <h1 className="debt-ledger-title">Cuenta de {debt.entity?.name || 'Sin entidad'}</h1>
+              <div className="debt-ledger-badges-group">
+                <span
+                  className={`debt-type-pill ${debt.type === 'Receivable' ? 'pill-receivable' : 'pill-payable'
+                    }`}
+                >
+                  {debt.type === 'Receivable' ? 'ME DEBE' : 'YO LE DEBO'}
+                </span>
+                <span
+                  className={`debt-status-badge ${isSettled ? 'badge-settled' : 'badge-pending'
+                    }`}
+                >
+                  {isSettled ? 'Saldada' : 'Pendiente'}
+                </span>
+              </div>
+            </div>
+          </div>
+
+          <div className="debt-ledger-header-actions">
+            <button
+              type="button"
+              className="btn btn-ledger-action btn-timeline-charge"
+              onClick={() => onOpenChargeModal(debt)}
+            >
+              Añadir cargo
+            </button>
+            <button
+              type="button"
+              className="btn btn-ledger-action btn-timeline-payment"
+              onClick={() => onOpenPaymentModal(debt)}
+            >
+              {isReceivable ? 'Registrar cobro' : 'Registrar pago'}
+            </button>
           </div>
         </div>
-
-        <div className="debt-ledger-header-actions">
-          <button
-            type="button"
-            className="btn btn-ledger-action btn-timeline-charge"
-            onClick={() => onOpenChargeModal(debt)}
-          >
-            Añadir cargo
-          </button>
-          <button
-            type="button"
-            className="btn btn-ledger-action btn-timeline-payment"
-            onClick={() => onOpenPaymentModal(debt)}
-          >
-            {isReceivable ? 'Registrar cobro' : 'Registrar pago'}
-          </button>
-        </div>
-      </div>
+      </BodyContent>
 
       {feedbackSuccess && <MessageSuccess message={feedbackSuccess} />}
       {feedbackError && <MessageError message={feedbackError} />}
@@ -229,16 +318,10 @@ export const DebtLedgerView: React.FC<DebtLedgerViewProps> = ({
             </span>
           </div>
 
-          {/* Saldo Pendiente Actual */}
+          {/* Saldo Pendiente */}
           <div className="summary-tile summary-tile-highlight">
             <div className="summary-tile-header">
-              <span className="summary-tile-label">Saldo Pendiente Actual</span>
-              <span
-                className={`debt-status-badge ${isSettled ? 'badge-settled' : 'badge-pending'
-                  }`}
-              >
-                {isSettled ? 'Saldada' : 'Pendiente'}
-              </span>
+              <span className="summary-tile-label">Saldo Pendiente</span>
             </div>
             <span
               className={`summary-tile-value summary-tile-value-large ${isSettled
@@ -262,100 +345,197 @@ export const DebtLedgerView: React.FC<DebtLedgerViewProps> = ({
               <BsCalendarCheck size={17} />
               <span>Planes de cuotas ({installmentPlans.length})</span>
             </h2>
+
+            <div className="debt-plans-filter-group" role="tablist" aria-label="Filtrar planes de cuotas">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={plansFilter === 'pending'}
+                className={`btn-plan-filter ${plansFilter === 'pending' ? 'active' : ''}`}
+                onClick={() => setPlansFilter('pending')}
+              >
+                Pendientes ({pendingPlans.length})
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={plansFilter === 'settled'}
+                className={`btn-plan-filter ${plansFilter === 'settled' ? 'active' : ''}`}
+                onClick={() => setPlansFilter('settled')}
+              >
+                Saldados ({settledPlans.length})
+              </button>
+            </div>
           </div>
 
-          <div className="debt-plans-list">
-            {installmentPlans.map((plan) => (
-              <div key={plan.planGroupId} className="debt-plan-card">
-                <div className="debt-plan-header">
-                  <div className="debt-plan-title-wrap">
-                    <h3 className="debt-plan-title">{plan.title}</h3>
-                    <span className="debt-plan-progress-badge">
-                      {plan.paidCount}/{plan.totalInstallments}{' '}
-                      {isReceivable ? 'cobradas' : 'pagadas'}
-                    </span>
-                  </div>
-                  <div className="debt-plan-header-right">
-                    <span className="debt-plan-remaining">
-                      Restante: <strong>{formatCurrency(plan.remainingAmount)}</strong>
-                    </span>
-                    {onRequestDeletePlan && (
+          {visiblePlans.length === 0 ? (
+            <div className="debt-plans-empty-state">
+              <span>
+                {plansFilter === 'pending'
+                  ? 'No hay planes de cuotas pendientes.'
+                  : 'Todavía no hay planes de cuotas saldados.'}
+              </span>
+              {plansFilter === 'pending' && settledPlans.length > 0 && (
+                <button
+                  type="button"
+                  className="btn-plans-switch-link"
+                  onClick={() => setPlansFilter('settled')}
+                >
+                  Ver saldados ({settledPlans.length})
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="debt-plans-list">
+              {visiblePlans.map((plan, index) => {
+                const progressPct =
+                  plan.totalInstallments > 0
+                    ? Math.round((plan.paidCount / plan.totalInstallments) * 100)
+                    : 0;
+                const expanded = isPlanExpanded(plan.planGroupId, index);
+                return (
+                  <div
+                    key={plan.planGroupId}
+                    className={`debt-plan-card ${expanded ? 'is-expanded' : 'is-collapsed'}`}
+                  >
+                    <div className="debt-plan-header">
                       <button
                         type="button"
-                        className="btn-delete-movement-action"
-                        onClick={() =>
-                          onRequestDeletePlan(
-                            plan.planGroupId,
-                            plan.title,
-                            plan.hasChargeMovement
-                          )
-                        }
-                        disabled={actionLoading}
-                        title="Eliminar plan de cuotas"
+                        className="debt-plan-header-toggle"
+                        onClick={() => togglePlanExpanded(plan.planGroupId, index)}
+                        aria-expanded={expanded}
                       >
-                        <BsTrash size={15} />
+                        <div className="debt-plan-title-wrap">
+                          <BsChevronDown
+                            size={14}
+                            className={`debt-plan-chevron ${expanded ? 'is-open' : ''}`}
+                          />
+                          <h3 className="debt-plan-title">
+                            {withInstallmentsSuffix(plan.title, true)}
+                          </h3>
+                          <span className="debt-plan-progress-badge">
+                            {plan.paidCount}/{plan.totalInstallments}{' '}
+                            {isReceivable ? 'cobradas' : 'pagadas'}
+                          </span>
+                        </div>
+                        <span className="debt-plan-remaining">
+                          Restante: <strong>{formatCurrency(plan.remainingAmount)}</strong>
+                        </span>
                       </button>
+
+                      {onRequestDeletePlan && (
+                        <button
+                          type="button"
+                          className="btn-delete-movement-action"
+                          onClick={() =>
+                            onRequestDeletePlan(
+                              plan.planGroupId,
+                              plan.title,
+                              plan.hasChargeMovement
+                            )
+                          }
+                          disabled={actionLoading}
+                          title="Eliminar plan de cuotas"
+                        >
+                          <BsTrash size={15} />
+                        </button>
+                      )}
+                    </div>
+
+                    <div
+                      className="debt-plan-progress-track"
+                      role="progressbar"
+                      aria-valuenow={progressPct}
+                      aria-valuemin={0}
+                      aria-valuemax={100}
+                    >
+                      <div
+                        className="debt-plan-progress-fill"
+                        style={{ width: `${progressPct}%` }}
+                      />
+                    </div>
+
+                    {expanded && (
+                      <div className="debt-plan-installments-grid">
+                        {plan.items.map((inst) => {
+                          const isPaid = inst.status === 'paid';
+                          const isUnpayingThis = unpayingInstallmentId === inst.id;
+                          const isActionBusy = actionLoading || Boolean(unpayingInstallmentId);
+                          return (
+                            <div
+                              key={inst.id}
+                              className={`debt-plan-installment-item ${isPaid ? 'is-paid' : 'is-pending'} ${isReceivable ? 'is-receivable' : 'is-payable'}`}
+                            >
+                              <div className="debt-plan-inst-info">
+                                <span className="debt-plan-inst-num">
+                                  Cuota {inst.installmentNumber}/{inst.totalInstallments}
+                                </span>
+                                <span className="debt-plan-inst-date">
+                                  {formatDate(inst.dueDate)}
+                                </span>
+                              </div>
+                              <div className="debt-plan-inst-right">
+                                <strong className="debt-plan-inst-amount">
+                                  {formatCurrency(inst.amount)}
+                                </strong>
+                                {isPaid ? (
+                                  <div className="debt-plan-inst-paid-actions">
+                                    <span className="debt-plan-pill-paid">
+                                      {isReceivable ? 'Cobrada' : 'Pagada'}
+                                    </span>
+                                    {onUnpayInstallment && (
+                                      <button
+                                        type="button"
+                                        className={`btn-debt-inst-unpay ${isUnpayingThis ? 'is-loading' : ''}`}
+                                        onClick={() => onUnpayInstallment(inst)}
+                                        disabled={isActionBusy}
+                                        aria-busy={isUnpayingThis}
+                                        aria-label={
+                                          isUnpayingThis
+                                            ? 'Deshaciendo registro de cuota'
+                                            : 'Deshacer registro de esta cuota'
+                                        }
+                                        title={
+                                          isUnpayingThis
+                                            ? 'Deshaciendo registro...'
+                                            : 'Deshacer registro de esta cuota'
+                                        }
+                                      >
+                                        {isUnpayingThis ? (
+                                          <span
+                                            className="spinner-border spinner-border-sm"
+                                            role="status"
+                                            aria-hidden="true"
+                                          />
+                                        ) : (
+                                          <BsArrowCounterclockwise size={13} />
+                                        )}
+                                      </button>
+                                    )}
+                                  </div>
+                                ) : (
+                                  onPayInstallment && (
+                                    <button
+                                      type="button"
+                                      className={`btn-debt-inst-pay ${isReceivable ? 'is-receivable' : 'is-payable'}`}
+                                      onClick={() => onPayInstallment(inst, debt)}
+                                      disabled={isActionBusy}
+                                    >
+                                      {isReceivable ? 'Cobrar' : 'Pagar'}
+                                    </button>
+                                  )
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
                     )}
                   </div>
-                </div>
-
-                <div className="debt-plan-installments-grid">
-                  {plan.items.map((inst) => {
-                    const isPaid = inst.status === 'paid';
-                    return (
-                      <div
-                        key={inst.id}
-                        className={`debt-plan-installment-item ${isPaid ? 'is-paid' : 'is-pending'}`}
-                      >
-                        <div className="debt-plan-inst-info">
-                          <span className="debt-plan-inst-num">
-                            Cuota {inst.installmentNumber}/{inst.totalInstallments}
-                          </span>
-                          <span className="debt-plan-inst-date">
-                            {formatDate(inst.dueDate)}
-                          </span>
-                        </div>
-                        <div className="debt-plan-inst-right">
-                          <strong className="debt-plan-inst-amount">
-                            {formatCurrency(inst.amount)}
-                          </strong>
-                          {isPaid ? (
-                            <div className="debt-plan-inst-paid-actions">
-                              <span className="debt-plan-pill-paid">
-                                {isReceivable ? 'Cobrada' : 'Pagada'}
-                              </span>
-                              {onUnpayInstallment && (
-                                <button
-                                  type="button"
-                                  className="btn-debt-inst-unpay"
-                                  onClick={() => onUnpayInstallment(inst)}
-                                  disabled={actionLoading}
-                                  title="Deshacer registro de esta cuota"
-                                >
-                                  <BsArrowCounterclockwise size={13} />
-                                </button>
-                              )}
-                            </div>
-                          ) : (
-                            onPayInstallment && (
-                              <button
-                                type="button"
-                                className={`btn-debt-inst-pay ${isReceivable ? 'is-receivable' : 'is-payable'}`}
-                                onClick={() => onPayInstallment(inst, debt)}
-                                disabled={actionLoading}
-                              >
-                                {isReceivable ? 'Cobrar' : 'Pagar'}
-                              </button>
-                            )
-                          )}
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </div>
-            ))}
-          </div>
+                );
+              })}
+            </div>
+          )}
         </BodyContent>
       )}
 
@@ -376,6 +556,11 @@ export const DebtLedgerView: React.FC<DebtLedgerViewProps> = ({
             <tbody>
               {sortedMovements.map((movement) => {
                 const isCharge = movement.type === 'CHARGE';
+                const hasChargeInstallments =
+                  isCharge && chargeIdsWithInstallments.has(movement.id);
+                const movementDescDisplay = movement.description
+                  ? withInstallmentsSuffix(movement.description, hasChargeInstallments)
+                  : '-';
                 return (
                   <tr key={movement.id}>
                     {/* 1. Fecha */}
@@ -396,9 +581,9 @@ export const DebtLedgerView: React.FC<DebtLedgerViewProps> = ({
                     <td>
                       <div
                         className="ledger-concept-text"
-                        title={movement.description}
+                        title={movementDescDisplay}
                       >
-                        {movement.description || '-'}
+                        {movementDescDisplay}
                       </div>
                     </td>
 
@@ -448,17 +633,9 @@ export const DebtLedgerView: React.FC<DebtLedgerViewProps> = ({
                 <td>
                   <div
                     className="ledger-concept-text"
-                    title={
-                      debt.description?.trim() ||
-                      (debt.type === 'Receivable'
-                        ? 'Creación de la cuenta a cobrar'
-                        : 'Creación de la cuenta a pagar')
-                    }
+                    title={initialDescriptionDisplay}
                   >
-                    {debt.description?.trim() ||
-                      (debt.type === 'Receivable'
-                        ? 'Creación de la cuenta a cobrar'
-                        : 'Creación de la cuenta a pagar')}
+                    {initialDescriptionDisplay}
                   </div>
                 </td>
 

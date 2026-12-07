@@ -14,9 +14,11 @@ export const useDebts = () => {
   const [debts, setDebts] = useState<Debt[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [fetchError, setFetchError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
 
   const clearError = useCallback(() => setError(null), []);
+  const clearFetchError = useCallback(() => setFetchError(null), []);
   const clearSuccess = useCallback(() => setSuccess(null), []);
 
   useClear({ message: error, clearMessage: clearError, time: 5000 });
@@ -24,6 +26,7 @@ export const useDebts = () => {
 
   const fetchDebts = useCallback(async () => {
     setLoading(true);
+    setFetchError(null);
     try {
       const response = await api.get('/debts');
       const rawList: Debt[] = Array.isArray(response.data)
@@ -72,11 +75,13 @@ export const useDebts = () => {
       });
 
       setDebts(normalizedList);
+      setFetchError(null);
     } catch (err: any) {
       if (err.response?.status === 404) {
         setDebts([]);
+        setFetchError(null);
       } else {
-        setError(err.response?.data?.message || 'Error al cargar las deudas');
+        setFetchError(err.response?.data?.message || 'Error al cargar las deudas');
       }
     } finally {
       setLoading(false);
@@ -246,6 +251,7 @@ export const useDebts = () => {
     debts,
     loading,
     error,
+    fetchError,
     success,
     fetchDebts,
     createDebt,
@@ -258,6 +264,7 @@ export const useDebts = () => {
     addPayment,
     deletePayment,
     clearError,
+    clearFetchError,
     clearSuccess,
   };
 };

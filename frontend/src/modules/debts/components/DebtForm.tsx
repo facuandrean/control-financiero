@@ -4,10 +4,12 @@ import { useEntities } from '../../entities';
 import { useAccounts } from '../../accounts';
 import { formatDisplayDate, getLocalDateString } from '../../../utils/date.utils';
 import { sortOptionsByLabel } from '../../../utils/sort.utils';
+import type { Account } from '../../../types/account.types';
 import type { Debt } from '../../../types/debt.types';
 
 interface DebtFormProps {
   debts?: Debt[];
+  accounts?: Account[];
   onSubmit: (data: any, existingDebtId?: string) => Promise<void>;
   loading: boolean;
   errorMessage: string | null;
@@ -21,6 +23,7 @@ interface DebtFormProps {
 
 export const DebtForm = ({
   debts = [],
+  accounts: externalAccounts,
   onSubmit,
   loading,
   errorMessage,
@@ -32,21 +35,27 @@ export const DebtForm = ({
   formId,
 }: DebtFormProps) => {
   const { entities, fetchEntities } = useEntities();
-  const { accounts, fetchAccounts } = useAccounts();
+  const { accounts: internalAccounts, fetchAccounts } = useAccounts();
 
   useEffect(() => {
     fetchEntities();
-    fetchAccounts();
+    if (externalAccounts === undefined) {
+      fetchAccounts();
+    }
 
     const modalEl = document.getElementById(modalId);
     if (!modalEl) return;
     const handleShow = () => {
       fetchEntities();
-      fetchAccounts();
+      if (externalAccounts === undefined) {
+        fetchAccounts();
+      }
     };
     modalEl.addEventListener('show.bs.modal', handleShow);
     return () => modalEl.removeEventListener('show.bs.modal', handleShow);
-  }, [fetchEntities, fetchAccounts, modalId]);
+  }, [externalAccounts, fetchEntities, fetchAccounts, modalId]);
+
+  const accounts = externalAccounts !== undefined ? externalAccounts : internalAccounts;
 
   const entityOptions = sortOptionsByLabel(
     entities
@@ -154,12 +163,16 @@ export const DebtForm = ({
           isInstallmentPlan && watchedAmount > 0
             ? Math.floor(watchedAmount / watchedInstallments)
             : null;
+        const firstInstallmentRemainder =
+          isInstallmentPlan && watchedAmount > 0
+            ? watchedAmount % watchedInstallments
+            : 0;
 
         return (
           <>
             {existingDebt && (
               <MessageInfo
-                message="Ya existe una cuenta abierta de este tipo con esta persona. Este registro se añadirá como un nuevo cargo a su libreta."
+                message="Ya existe una cuenta abierta de este tipo con esta persona. Este registro se añadirá como un nuevo cargo a su libreta"
                 className="mb-3"
               />
             )}
@@ -229,10 +242,20 @@ export const DebtForm = ({
               >
                 {perInstallmentPreview !== null ? (
                   <>
-                    Se planificarán <strong>{watchedInstallments} cuotas</strong> mensuales de ~
-                    <strong>{formatCurrency(perInstallmentPreview)}</strong> a partir del{' '}
-                    <strong>{formatDisplayDate(watchedDate)}</strong> y aparecerán mes a mes en
-                    el Inicio.
+                    Se planificarán <strong>{watchedInstallments} cuotas</strong> mensuales de{' '}
+                    <strong>{formatCurrency(perInstallmentPreview)}</strong>
+                    {firstInstallmentRemainder > 0 && (
+                      <>
+                        {' '}
+                        (1° cuota de{' '}
+                        <strong>
+                          {formatCurrency(perInstallmentPreview + firstInstallmentRemainder)}
+                        </strong>
+                        )
+                      </>
+                    )}{' '}
+                    a partir del <strong>{formatDisplayDate(watchedDate)}</strong> y aparecerán mes
+                    a mes en el Inicio.
                   </>
                 ) : (
                   <>

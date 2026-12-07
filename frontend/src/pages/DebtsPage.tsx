@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { BsInfoCircle } from 'react-icons/bs';
+import { BsArrowClockwise, BsExclamationTriangle, BsInfoCircle } from 'react-icons/bs';
 import { BodyContent, BodyHeader } from '../components/layout';
 import { MainLayout } from '../components/layout/mainLayout/MainLayout';
 import { ModalPost } from '../components/layout/modal/ModalPost';
@@ -38,6 +38,7 @@ export const DebtsPage = ({ section }: DebtsPageProps) => {
     debts,
     loading,
     error,
+    fetchError,
     success,
     fetchDebts,
     createDebt,
@@ -68,9 +69,11 @@ export const DebtsPage = ({ section }: DebtsPageProps) => {
   } | null>(null);
 
   const [closingModalId, setClosingModalId] = useState<string | null>(null);
+  const [unpayingInstallmentId, setUnpayingInstallmentId] = useState<string | null>(null);
   const [ledgerError, setLedgerError] = useState<string | null>(null);
   const [ledgerSuccess, setLedgerSuccess] = useState<string | null>(null);
   const closeTimersRef = useRef<Record<string, number>>({});
+  const unpayingRef = useRef(false);
 
   const clearLedgerError = useCallback(() => setLedgerError(null), []);
   const clearLedgerSuccess = useCallback(() => setLedgerSuccess(null), []);
@@ -193,6 +196,7 @@ export const DebtsPage = ({ section }: DebtsPageProps) => {
     setMovementModalType('CHARGE');
     clearError();
     clearSuccess();
+    fetchAccounts();
     openModal({ idModal: 'debt-movement-modal' });
   };
 
@@ -201,6 +205,7 @@ export const DebtsPage = ({ section }: DebtsPageProps) => {
     setMovementModalType('PAYMENT');
     clearError();
     clearSuccess();
+    fetchAccounts();
     openModal({ idModal: 'debt-movement-modal' });
   };
 
@@ -289,14 +294,22 @@ export const DebtsPage = ({ section }: DebtsPageProps) => {
   };
 
   const handleUnpayDebtInstallment = async (inst: DebtInstallment) => {
+    if (unpayingRef.current) return;
+    unpayingRef.current = true;
+    setUnpayingInstallmentId(inst.id);
     clearLedgerError();
     clearLedgerSuccess();
-    const res = await unpayDebtInstallment(inst.id);
-    if (res.ok) {
-      setLedgerSuccess('¡Registro de cuota deshecho correctamente!');
-      await fetchAccounts();
-    } else {
-      setLedgerError(res.error || 'Error al deshacer el registro de la cuota');
+    try {
+      const res = await unpayDebtInstallment(inst.id);
+      if (res.ok) {
+        setLedgerSuccess('¡Registro de cuota deshecho correctamente!');
+        await fetchAccounts();
+      } else {
+        setLedgerError(res.error || 'Error al deshacer el registro de la cuota');
+      }
+    } finally {
+      unpayingRef.current = false;
+      setUnpayingInstallmentId(null);
     }
   };
 
@@ -347,7 +360,8 @@ export const DebtsPage = ({ section }: DebtsPageProps) => {
           onPayInstallment={handleOpenPayDebtInstallment}
           onUnpayInstallment={handleUnpayDebtInstallment}
           onRequestDeletePlan={handleRequestDeletePlan}
-          actionLoading={loading}
+          actionLoading={loading || Boolean(unpayingInstallmentId)}
+          unpayingInstallmentId={unpayingInstallmentId}
           feedbackError={ledgerError}
           feedbackSuccess={ledgerSuccess}
         />
@@ -364,6 +378,7 @@ export const DebtsPage = ({ section }: DebtsPageProps) => {
               onClick: () => {
                 clearError();
                 clearSuccess();
+                fetchAccounts();
                 openModal({ idModal: 'debt-create-modal' });
               },
               visible: true,
@@ -371,59 +386,85 @@ export const DebtsPage = ({ section }: DebtsPageProps) => {
           />
 
           <div className="debts-page-container">
-            {/* MÉTRICAS FINANCIERAS */}
-            <DebtMetrics debts={debts} />
-
-            {/* CONTROLES Y FILTROS */}
-            <BodyContent className="debts-controls-box">
-              <div className="debts-filters">
-                <div className="debts-filter-buttons">
-                  <button
-                    type="button"
-                    className={`btn-filter-tag ${activeFilter === 'all' ? 'active' : ''}`}
-                    onClick={() => setActiveFilter('all')}
-                  >
-                    Todas
-                  </button>
-                  <button
-                    type="button"
-                    className={`btn-filter-tag ${activeFilter === 'Payable' ? 'active' : ''}`}
-                    onClick={() => setActiveFilter('Payable')}
-                  >
-                    Debo
-                  </button>
-                  <button
-                    type="button"
-                    className={`btn-filter-tag ${activeFilter === 'Receivable' ? 'active' : ''}`}
-                    onClick={() => setActiveFilter('Receivable')}
-                  >
-                    Me Deben
-                  </button>
-                  <button
-                    type="button"
-                    className={`btn-filter-tag ${activeFilter === 'Settled' ? 'active' : ''}`}
-                    onClick={() => setActiveFilter('Settled')}
-                  >
-                    Saldadas
-                  </button>
+            {/* BANNER DE ERROR DE CARGA */}
+            {fetchError && (
+              <div className="debts-fetch-error-banner" role="alert">
+                <div className="debts-fetch-error-content">
+                  <BsExclamationTriangle size={20} className="debts-fetch-error-icon" />
+                  <div className="debts-fetch-error-text">
+                    <strong>No se pudieron cargar las deudas</strong>
+                    <span>{fetchError}</span>
+                  </div>
                 </div>
-
-                <input
-                  type="text"
-                  placeholder="Buscar por persona o entidad..."
-                  value={searchTerm}
-                  onChange={(e) => setSearchTerm(e.target.value)}
-                  className="debts-search-input"
-                />
+                <button
+                  type="button"
+                  className="btn-retry-debts"
+                  onClick={() => fetchDebts()}
+                  disabled={loading}
+                >
+                  <BsArrowClockwise size={15} />
+                  {loading ? 'Reintentando...' : 'Reintentar'}
+                </button>
               </div>
-            </BodyContent>
+            )}
+
+            {!(fetchError && debts.length === 0) && (
+              <>
+                {/* MÉTRICAS FINANCIERAS */}
+                <DebtMetrics debts={debts} />
+
+                {/* CONTROLES Y FILTROS */}
+                <BodyContent className="debts-controls-box">
+                  <div className="debts-filters">
+                    <div className="debts-filter-buttons">
+                      <button
+                        type="button"
+                        className={`btn-filter-tag ${activeFilter === 'all' ? 'active' : ''}`}
+                        onClick={() => setActiveFilter('all')}
+                      >
+                        Todas
+                      </button>
+                      <button
+                        type="button"
+                        className={`btn-filter-tag ${activeFilter === 'Payable' ? 'active' : ''}`}
+                        onClick={() => setActiveFilter('Payable')}
+                      >
+                        Debo
+                      </button>
+                      <button
+                        type="button"
+                        className={`btn-filter-tag ${activeFilter === 'Receivable' ? 'active' : ''}`}
+                        onClick={() => setActiveFilter('Receivable')}
+                      >
+                        Me Deben
+                      </button>
+                      <button
+                        type="button"
+                        className={`btn-filter-tag ${activeFilter === 'Settled' ? 'active' : ''}`}
+                        onClick={() => setActiveFilter('Settled')}
+                      >
+                        Saldadas
+                      </button>
+                    </div>
+
+                    <input
+                      type="text"
+                      placeholder="Buscar por persona o entidad..."
+                      value={searchTerm}
+                      onChange={(e) => setSearchTerm(e.target.value)}
+                      className="debts-search-input"
+                    />
+                  </div>
+                </BodyContent>
+              </>
+            )}
 
             {/* GRILLA DE TARJETAS */}
             {loading && debts.length === 0 ? (
               <div className="debts-loading-state">
                 <Loading />
               </div>
-            ) : filteredDebts.length === 0 ? (
+            ) : fetchError && debts.length === 0 ? null : filteredDebts.length === 0 ? (
               <div className="debts-empty-state">
                 <p>No se encontraron cuentas de deuda con los filtros seleccionados.</p>
               </div>
@@ -466,6 +507,7 @@ export const DebtsPage = ({ section }: DebtsPageProps) => {
       >
         <DebtForm
           debts={debts}
+          accounts={accounts}
           onSubmit={handleCreateSubmit}
           loading={loading}
           errorMessage={error}
@@ -513,6 +555,7 @@ export const DebtsPage = ({ section }: DebtsPageProps) => {
             key={`${activeDebtForMovement.id}-${movementModalType}`}
             debt={activeDebtForMovement}
             type={movementModalType}
+            accounts={accounts}
             onSubmit={handleMovementSubmit}
             loading={loading}
             errorMessage={error}

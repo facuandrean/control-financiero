@@ -13,6 +13,7 @@ import {
   BsReceiptCutoff,
   BsJournalText,
   BsCheckCircle,
+  BsCalendarCheck,
 } from 'react-icons/bs';
 
 export interface SectionGuide {
@@ -264,17 +265,36 @@ export const SECTION_GUIDES: Record<string, SectionGuide> = {
         <div style={cardStyle}>
           <div style={cardTitleStyle}>
             <BsJournalText color="#7a96b4" size={16} />
-            <span>Libreta Detallada y Planes de Cuotas</span>
+            <span>Libreta Detallada y Saldo Inicial</span>
           </div>
           <p style={textStyle}>
-            Al tocar una tarjeta ingresás a su <strong>Libreta detallada</strong>.
-            El primer registro muestra el motivo y monto de la{' '}
-            <strong>Deuda inicial</strong> (editable desde el ícono de lápiz). Si
-            dividís una deuda o un cargo en <strong>cuotas</strong> (por ejemplo,
-            una compra con la tarjeta de un familiar o un cobro financiado), la
-            deuda total se refleja al instante y cada cuota mensual aparece en el{' '}
-            <strong>Inicio</strong> y en la libreta para pagarla o cobrarla mes a
-            mes.
+            Al tocar una tarjeta ingresás a su <strong>Libreta detallada</strong>,
+            donde ves el historial completo de cargos y pagos con esa persona. El
+            registro <strong>Inicio</strong> muestra el motivo y monto inicial de
+            la deuda (editable desde el ícono de lápiz).
+          </p>
+        </div>
+
+        <div style={cardStyle}>
+          <div style={cardTitleStyle}>
+            <BsCalendarCheck color="#7a96b4" size={16} />
+            <span>Planes de Cuotas en Deudas y Cobros</span>
+          </div>
+          <p style={textStyle}>
+            Podés financiar en <strong>cuotas mensuales</strong> (hasta 72) tanto
+            una deuda inicial como cualquier cargo nuevo, ya sea que{' '}
+            <strong>debas pagar</strong> o <strong>tengas que cobrar</strong>:
+            <br />• La deuda total impacta al instante en el saldo y en tu
+            Patrimonio Neto (sin duplicarse), y cada cuota aparece mes a mes en el{' '}
+            <strong>Inicio</strong> (<em>Cuotas pendientes este mes</em>) y en la
+            sección <strong>Planes de cuotas</strong> de la libreta.
+            <br />• Al <strong>Pagar</strong> o <strong>Cobrar</strong> una cuota
+            podés vincular una cuenta de activo (efectivo, billetera o banco) o
+            registrarla solo en la libreta.
+            <br />• También podés <strong>Deshacer</strong> una cuota ya
+            registrada o <strong>eliminar el plan completo</strong> (si el plan
+            pertenece a un cargo, cancela el cargo y revierte automáticamente los
+            saldos de las cuotas abonadas).
           </p>
         </div>
 

@@ -3,11 +3,13 @@ import { Form, Input, Select } from '../../../components/ui';
 import { useAccounts } from '../../accounts';
 import { formatDisplayDate, getLocalDateString } from '../../../utils/date.utils';
 import { sortOptionsByLabel } from '../../../utils/sort.utils';
+import type { Account } from '../../../types/account.types';
 import type { Debt, CreateMovementDTO } from '../../../types/debt.types';
 
 interface MovementFormProps {
   debt: Debt | null;
   type: 'CHARGE' | 'PAYMENT';
+  accounts?: Account[];
   onSubmit: (data: CreateMovementDTO) => Promise<void>;
   loading: boolean;
   errorMessage: string | null;
@@ -21,6 +23,7 @@ interface MovementFormProps {
 export const MovementForm = ({
   debt,
   type,
+  accounts: externalAccounts,
   onSubmit,
   loading,
   errorMessage,
@@ -30,9 +33,10 @@ export const MovementForm = ({
   modalId,
   formId,
 }: MovementFormProps) => {
-  const { accounts, fetchAccounts } = useAccounts();
+  const { accounts: internalAccounts, fetchAccounts } = useAccounts();
 
   useEffect(() => {
+    if (externalAccounts !== undefined) return;
     fetchAccounts();
 
     const modalEl = document.getElementById(modalId);
@@ -42,7 +46,9 @@ export const MovementForm = ({
     };
     modalEl.addEventListener('show.bs.modal', handleShow);
     return () => modalEl.removeEventListener('show.bs.modal', handleShow);
-  }, [fetchAccounts, modalId]);
+  }, [externalAccounts, fetchAccounts, modalId]);
+
+  const accounts = externalAccounts !== undefined ? externalAccounts : internalAccounts;
 
   const formatCurrency = (val: number) =>
     new Intl.NumberFormat('es-AR', {
@@ -126,6 +132,10 @@ export const MovementForm = ({
           isInstallmentPlan && watchedAmount > 0
             ? Math.floor(watchedAmount / watchedInstallments)
             : null;
+        const firstInstallmentRemainder =
+          isInstallmentPlan && watchedAmount > 0
+            ? watchedAmount % watchedInstallments
+            : 0;
 
         return (
           <>
@@ -213,10 +223,20 @@ export const MovementForm = ({
                   >
                     {perInstallmentPreview !== null ? (
                       <>
-                        Se planificarán <strong>{watchedInstallments} cuotas</strong> mensuales de ~
-                        <strong>{formatCurrency(perInstallmentPreview)}</strong> a partir del{' '}
-                        <strong>{formatDisplayDate(watchedDate)}</strong> y aparecerán mes a mes en
-                        el Inicio.
+                        Se planificarán <strong>{watchedInstallments} cuotas</strong> mensuales de{' '}
+                        <strong>{formatCurrency(perInstallmentPreview)}</strong>
+                        {firstInstallmentRemainder > 0 && (
+                          <>
+                            {' '}
+                            (1° cuota de{' '}
+                            <strong>
+                              {formatCurrency(perInstallmentPreview + firstInstallmentRemainder)}
+                            </strong>
+                            )
+                          </>
+                        )}{' '}
+                        a partir del <strong>{formatDisplayDate(watchedDate)}</strong> y aparecerán
+                        mes a mes en el Inicio.
                       </>
                     ) : (
                       <>
