@@ -60,6 +60,7 @@ export interface ProposedBotAction {
   summary: string;
   params: Record<string, unknown>;
   createEntityName?: string | null;
+  dueDateResolved?: boolean;
 }
 
 export interface BotDraftPayload {

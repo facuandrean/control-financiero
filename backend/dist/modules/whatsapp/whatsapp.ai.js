@@ -3,7 +3,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.interpretUserMessageWithGemini = void 0;
+exports.interpretUserMessageWithGemini = exports.enrichCreditCardActions = void 0;
 const zod_1 = __importDefault(require("zod"));
 const config_1 = require("../../config");
 const whatsapp_tools_1 = require("./whatsapp.tools");
@@ -76,10 +76,14 @@ const buildSystemPrompt = (catalog, currentDraft) => {
 };
 /**
  * Post-processes credit card Expense actions so the backend deterministically applies
- * the card's closingDay/dueDate rule and enriches the confirmation summary with the exact due date.
+ * the card's closingDay/dueDate rule once (never double-shifting an already-resolved
+ * date when the user edits another field of a pending draft).
  */
-const enrichCreditCardActions = (actions, catalog) => {
+const enrichCreditCardActions = (actions, catalog, previousDraft = null) => {
     const accountsById = new Map(catalog.accounts.map((a) => [a.id, a]));
+    const previouslyResolvedKeys = new Set((previousDraft?.actions || [])
+        .filter((a) => a.tool === "create_transaction" && a.dueDateResolved)
+        .map((a) => `${String(a.params.accountID || "")}::${String(a.params.date || "")}`));
     return actions.map((action, idx) => {
         const normalizedAction = {
             ...action,
@@ -93,12 +97,17 @@ const enrichCreditCardActions = (actions, catalog) => {
                 const rawDate = typeof params.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(params.date)
                     ? params.date
                     : catalog.today;
-                const computedDueDate = (0, whatsapp_date_1.computeCreditCardFirstDueDate)(rawDate, account.closingDay, account.dueDate);
-                params.date = computedDueDate;
+                const alreadyResolved = normalizedAction.dueDateResolved === true ||
+                    previouslyResolvedKeys.has(`${accountID}::${rawDate}`);
+                const finalDueDate = alreadyResolved
+                    ? rawDate
+                    : (0, whatsapp_date_1.computeCreditCardFirstDueDate)(rawDate, account.closingDay, account.dueDate);
+                params.date = finalDueDate;
+                normalizedAction.dueDateResolved = true;
                 const installments = Math.max(1, Number(params.installments) || 1);
                 const amount = Number(params.amount) || 0;
                 const perInst = installments > 1 ? Math.floor(amount / installments) : amount;
-                const dueLabel = (0, whatsapp_date_1.formatDisplayDateAr)(computedDueDate);
+                const dueLabel = (0, whatsapp_date_1.formatDisplayDateAr)(finalDueDate);
                 if (!normalizedAction.summary.includes(dueLabel)) {
                     const suffix = installments > 1
                         ? ` (${installments} cuotas de ${(0, whatsapp_date_1.formatCurrencyArs)(perInst)} · 1° vence ${dueLabel})`
@@ -111,6 +120,7 @@ const enrichCreditCardActions = (actions, catalog) => {
         return normalizedAction;
     });
 };
+exports.enrichCreditCardActions = enrichCreditCardActions;
 const interpretUserMessageWithGemini = async (input) => {
     if (!config_1.config.geminiApiKey) {
         throw new Error("GEMINI_API_KEY no está configurada en el servidor");
@@ -171,13 +181,13 @@ const interpretUserMessageWithGemini = async (input) => {
         throw new Error("La respuesta de Gemini no es JSON válido");
     }
     const validated = aiResponseSchema.parse(parsedJson);
-    const actions = enrichCreditCardActions(validated.actions.map((a, idx) => ({
+    const actions = (0, exports.enrichCreditCardActions)(validated.actions.map((a, idx) => ({
         id: a.id || String(idx + 1),
         tool: a.tool,
         summary: a.summary,
         createEntityName: a.createEntityName ?? null,
         params: a.params,
-    })), input.catalog);
+    })), input.catalog, input.currentDraft);
     return {
         mode: validated.mode,
         transcript: validated.transcript ?? null,

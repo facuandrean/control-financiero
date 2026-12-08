@@ -36,7 +36,8 @@ app.use((0, cors_1.default)({
 }));
 app.use(express_1.default.json({
     verify: (req, _res, buf) => {
-        if (req.url?.startsWith('/api/whatsapp/webhook')) {
+        const url = req.originalUrl || req.url || '';
+        if (url.startsWith('/api/whatsapp/webhook')) {
             req.rawBody = buf;
         }
     },

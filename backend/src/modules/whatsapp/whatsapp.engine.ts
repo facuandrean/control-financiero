@@ -318,11 +318,20 @@ export const whatsappLinkingService = {
         return { ok: false as const, reason: "Ese código expiró (dura 10 minutos). Generá uno nuevo desde la app web." };
       }
 
-      // Mark code used atomically
-      await tx
+      // Mark code used atomically (prevents concurrent double-redemption)
+      const claimedCode = await tx
         .update(whatsappLinkCodes)
         .set({ usedAt: nowIso })
-        .where(eq(whatsappLinkCodes.code, code));
+        .where(and(eq(whatsappLinkCodes.code, code), isNull(whatsappLinkCodes.usedAt)))
+        .returning()
+        .get();
+
+      if (!claimedCode) {
+        return {
+          ok: false as const,
+          reason: "Ese código ya fue utilizado. Generá uno nuevo desde la app web.",
+        };
+      }
 
       // Clear any previous link on this user or this phone number
       await tx.delete(whatsappLinks).where(eq(whatsappLinks.userID, row.userID));

@@ -38,7 +38,8 @@ app.use(cors({
 app.use(
   express.json({
     verify: (req, _res, buf) => {
-      if (req.url?.startsWith('/api/whatsapp/webhook')) {
+      const url = (req as Request).originalUrl || req.url || '';
+      if (url.startsWith('/api/whatsapp/webhook')) {
         (req as Request & { rawBody?: Buffer }).rawBody = buf;
       }
     },

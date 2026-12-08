@@ -259,11 +259,19 @@ exports.whatsappLinkingService = {
             if (row.expiresAt < nowIso) {
                 return { ok: false, reason: "Ese código expiró (dura 10 minutos). Generá uno nuevo desde la app web." };
             }
-            // Mark code used atomically
-            await tx
+            // Mark code used atomically (prevents concurrent double-redemption)
+            const claimedCode = await tx
                 .update(whatsapp_schema_1.whatsappLinkCodes)
                 .set({ usedAt: nowIso })
-                .where((0, drizzle_orm_1.eq)(whatsapp_schema_1.whatsappLinkCodes.code, code));
+                .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(whatsapp_schema_1.whatsappLinkCodes.code, code), (0, drizzle_orm_1.isNull)(whatsapp_schema_1.whatsappLinkCodes.usedAt)))
+                .returning()
+                .get();
+            if (!claimedCode) {
+                return {
+                    ok: false,
+                    reason: "Ese código ya fue utilizado. Generá uno nuevo desde la app web.",
+                };
+            }
             // Clear any previous link on this user or this phone number
             await tx.delete(whatsapp_schema_1.whatsappLinks).where((0, drizzle_orm_1.eq)(whatsapp_schema_1.whatsappLinks.userID, row.userID));
             await tx.delete(whatsapp_schema_1.whatsappLinks).where((0, drizzle_orm_1.eq)(whatsapp_schema_1.whatsappLinks.phoneNumber, cleanPhone));
