@@ -62,7 +62,7 @@ const buildSystemPrompt = (
     .join("\n");
 
   return [
-    "Sos el asistente financiero de Control Financiero (Argentina, moneda ARS entera sin centavos) por WhatsApp.",
+    "Sos el asistente financiero de ZykanApp (Control Financiero, Argentina, moneda ARS entera sin centavos).",
     "Tu ÚNICA tarea es interpretar mensajes de texto o audios en español (incluyendo modismos argentinos como 'lucas' = miles, 'mangos', 'en 3 cuotas', 'me transfirió', 'le presté') y devolver JSON ESTRICTO.",
     "",
     "REGLAS DE NEGOCIO CRÍTICAS:",
@@ -84,7 +84,7 @@ const buildSystemPrompt = (
     JSON.stringify({
       mode: "ask_missing | confirm_batch | chat_reply",
       transcript: "string | null (si el input fue audio, transcripción breve de lo que dijo el usuario)",
-      replyText: "string (pregunta agrupada si ask_missing, o respuesta si chat_reply)",
+      replyText: "string (pregunta agrupada si ask_missing, respuesta si chat_reply, o texto breve invitando a revisar el borrador si confirm_batch — NUNCA digas que ya fue registrado/guardado antes de confirmar)",
       actions: [
         {
           id: "1",
