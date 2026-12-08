@@ -4,10 +4,12 @@ import { FaUser } from 'react-icons/fa';
 import { LuArrowRightLeft, LuBuilding2, LuCreditCard, LuLogOut } from 'react-icons/lu';
 import { TbReportMoney } from "react-icons/tb";
 import { FiTag } from 'react-icons/fi';
+import { BsWhatsapp } from 'react-icons/bs';
 
 import './sidebar.css';
 import { Button } from '../../ui';
 import { useLogout } from '../../../hooks';
+import { openModal } from '../../../utils/modal.utils';
 
 interface SidebarProps {
   isOpen: boolean;
@@ -21,13 +23,23 @@ export const Sidebar = ({ isOpen, username, email }: SidebarProps) => {
   return (
     <aside className={`sidebar ${isOpen ? 'sidebar--open' : 'sidebar--closed'}`}>
       <div className="sidebar-user">
-        <div className="sidebar-user__icon">
-          <FaUser size={20} />
+        <div className="sidebar-user__top">
+          <div className="sidebar-user__icon">
+            <FaUser size={20} />
+          </div>
+          <div className="sidebar-user__info">
+            <p className="sidebar-user__name">{username}</p>
+            <p className="sidebar-user__email">{email}</p>
+          </div>
         </div>
-        <div className="sidebar-user__info">
-          <p className="sidebar-user__name">{username}</p>
-          <p className="sidebar-user__email">{email}</p>
-        </div>
+        <button
+          type="button"
+          className="sidebar-whatsapp-btn"
+          onClick={() => openModal({ idModal: 'whatsapp-link-modal' })}
+        >
+          <BsWhatsapp size={14} />
+          <span>Vincular WhatsApp</span>
+        </button>
       </div>
       <nav className="sidebar-nav">
         <NavLink to="/" className={({ isActive }) => isActive ? 'sidebar-nav__item active' : 'sidebar-nav__item'}>
