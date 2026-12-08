@@ -17,6 +17,7 @@ const entities_routes_1 = __importDefault(require("./modules/entities/entities.r
 const debts_routes_1 = __importDefault(require("./modules/debts/debts.routes"));
 const dashboard_routes_1 = __importDefault(require("./modules/dashboard/dashboard.routes"));
 const whatsapp_routes_1 = __importDefault(require("./modules/whatsapp/whatsapp.routes"));
+const assistant_routes_1 = __importDefault(require("./modules/whatsapp/assistant.routes"));
 const app = (0, express_1.default)();
 const allowedOrigins = [
     'https://zykanapp.vercel.app',
@@ -34,6 +35,9 @@ app.use((0, cors_1.default)({
     },
     credentials: true,
 }));
+app.use((0, cookie_parser_1.default)());
+// Scoped 8MB JSON limit exclusively for Web AI Assistant (voice audio base64 payloads)
+app.use('/api/assistant', express_1.default.json({ limit: '8mb' }), assistant_routes_1.default);
 app.use(express_1.default.json({
     verify: (req, _res, buf) => {
         const url = req.originalUrl || req.url || '';
@@ -42,7 +46,6 @@ app.use(express_1.default.json({
         }
     },
 }));
-app.use((0, cookie_parser_1.default)());
 app.get('/', (req, res) => {
     res.send('Control Financiero API - OK');
 });

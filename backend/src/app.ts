@@ -14,6 +14,7 @@ import entityRoutes from './modules/entities/entities.routes';
 import debtRoutes from './modules/debts/debts.routes';
 import dashboardRoutes from './modules/dashboard/dashboard.routes';
 import whatsappRoutes from './modules/whatsapp/whatsapp.routes';
+import assistantRoutes from './modules/whatsapp/assistant.routes';
 
 
 const app: Application = express();
@@ -35,6 +36,11 @@ app.use(cors({
   credentials: true,
 }));
 
+app.use(cookieParser());
+
+// Scoped 8MB JSON limit exclusively for Web AI Assistant (voice audio base64 payloads)
+app.use('/api/assistant', express.json({ limit: '8mb' }), assistantRoutes);
+
 app.use(
   express.json({
     verify: (req, _res, buf) => {
@@ -45,7 +51,6 @@ app.use(
     },
   })
 );
-app.use(cookieParser());
 
 app.get('/', (req, res) => {
   res.send('Control Financiero API - OK');

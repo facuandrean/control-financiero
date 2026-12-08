@@ -10,7 +10,11 @@ import {
   validateProposedAction,
   type BotToolExecutors,
 } from "../src/modules/whatsapp/whatsapp.tools.ts";
-import type { ProposedBotAction } from "../src/modules/whatsapp/whatsapp.types.ts";
+import { enrichCreditCardActions } from "../dist/modules/whatsapp/whatsapp.ai.js";
+import type {
+  BotUserCatalog,
+  ProposedBotAction,
+} from "../src/modules/whatsapp/whatsapp.types.ts";
 
 describe("whatsapp.date", () => {
   it("computes next-month due date for typical card before closing day (close 27, due 10)", () => {
@@ -147,5 +151,76 @@ describe("whatsapp.tools — validation and partial batch execution", () => {
     assert.match(msg, /Escuché:/);
     assert.match(msg, /1\. Me debe \$20\.000/);
     assert.match(msg, /Se creará la entidad nueva: \*Lucas\*/);
+  });
+
+  it("does not double-shift credit card due dates when editing an existing draft", () => {
+    const cardId = "44444444-4444-4444-8444-444444444444";
+    const catalog: BotUserCatalog = {
+      today: "2026-12-05",
+      accounts: [
+        {
+          id: cardId,
+          name: "Naranja X",
+          bank: "Naranja",
+          type: "Tarjeta de Crédito",
+          tag: "crédito",
+          amount: 0,
+          closingDay: 27,
+          dueDate: 10,
+          isCreditCard: true,
+        },
+      ],
+      categories: [],
+      entities: [],
+      openDebts: [],
+      pendingCardInstallments: [],
+      pendingDebtInstallments: [],
+    };
+
+    const firstPass = enrichCreditCardActions(
+      [
+        {
+          id: "1",
+          tool: "create_transaction",
+          summary: "Egreso $120.000 - Zapatillas",
+          params: {
+            type: "Expense",
+            amount: 120000,
+            accountID: cardId,
+            date: "2026-12-05",
+            description: "Zapatillas",
+            installments: 3,
+          },
+        },
+      ],
+      catalog,
+      null
+    );
+
+    assert.equal(firstPass[0].params.date, "2027-01-10");
+    assert.equal(firstPass[0].dueDateResolved, true);
+
+    // User edits description -> Gemini returns the already-resolved date 2027-01-10
+    const secondPass = enrichCreditCardActions(
+      [
+        {
+          id: "1",
+          tool: "create_transaction",
+          summary: "Egreso $120.000 - Zapatillas Nike",
+          params: {
+            type: "Expense",
+            amount: 120000,
+            accountID: cardId,
+            date: "2027-01-10",
+            description: "Zapatillas Nike",
+            installments: 3,
+          },
+        },
+      ],
+      catalog,
+      { actions: firstPass }
+    );
+
+    assert.equal(secondPass[0].params.date, "2027-01-10");
   });
 });

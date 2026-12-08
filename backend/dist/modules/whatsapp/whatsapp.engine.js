@@ -3,7 +3,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.handleIncomingWhatsAppMessage = exports.whatsappLinkingService = void 0;
+exports.handleIncomingWhatsAppMessage = exports.whatsappLinkingService = exports.productionExecutors = exports.buildUserCatalog = void 0;
 const node_crypto_1 = __importDefault(require("node:crypto"));
 const drizzle_orm_1 = require("drizzle-orm");
 const db_1 = require("../../core/db/db");
@@ -91,7 +91,8 @@ const buildUserCatalog = async (userID) => {
         })),
     };
 };
-const productionExecutors = {
+exports.buildUserCatalog = buildUserCatalog;
+exports.productionExecutors = {
     createEntity: async (userID, name) => {
         const created = (await entities_service_1.entityService.createEntity({ name, userID }));
         if (!created?.id) {
@@ -403,7 +404,7 @@ const handleIncomingWhatsAppMessage = async (message, channel = whatsapp_client_
             return;
         }
         if (isConfirm) {
-            const { succeeded, failed } = await (0, whatsapp_tools_1.executeActionBatch)(userID, session.draft.actions, productionExecutors);
+            const { succeeded, failed } = await (0, whatsapp_tools_1.executeActionBatch)(userID, session.draft.actions, exports.productionExecutors);
             if (failed.length === 0) {
                 await clearSession(message.from);
                 const okLines = succeeded.map((r, i) => `${i + 1}. ✅ ${r.action.summary}`);
@@ -446,7 +447,7 @@ const handleIncomingWhatsAppMessage = async (message, channel = whatsapp_client_
             await channel.sendText(message.from, "⏳ Ese borrador ya expiró o fue procesado. Mandame un nuevo mensaje o audio cuando quieras.");
             return;
         }
-        const catalog = await buildUserCatalog(userID);
+        const catalog = await (0, exports.buildUserCatalog)(userID);
         const interpretation = await (0, whatsapp_ai_1.interpretUserMessageWithGemini)({
             text: message.kind === "text" ? message.text : undefined,
             audio: audioMedia,

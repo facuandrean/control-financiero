@@ -53,7 +53,7 @@ const isCreditCardAccount = (type?: string | null, tag?: string | null): boolean
   );
 };
 
-const buildUserCatalog = async (userID: string): Promise<BotUserCatalog> => {
+export const buildUserCatalog = async (userID: string): Promise<BotUserCatalog> => {
   const today = getArgentinaToday();
   const [yearStr, monthStr] = today.split("-");
 
@@ -118,7 +118,7 @@ const buildUserCatalog = async (userID: string): Promise<BotUserCatalog> => {
   };
 };
 
-const productionExecutors: BotToolExecutors = {
+export const productionExecutors: BotToolExecutors = {
   createEntity: async (userID, name) => {
     const created = (await entityService.createEntity({ name, userID })) as Entity;
     if (!created?.id) {
