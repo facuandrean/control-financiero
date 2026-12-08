@@ -18,6 +18,7 @@ import {
   type PayDebtInstallmentTarget,
 } from '../modules/debts';
 import { useAccounts } from '../modules/accounts';
+import { ZYKAN_DATA_UPDATED_EVENT } from '../modules/assistant';
 import { useAuthStore } from '../store';
 import { closeModal, openModal } from '../utils/modal.utils';
 import type { Debt, DebtInstallment, DebtMovement, CreateMovementDTO } from '../types/debt.types';
@@ -121,6 +122,16 @@ export const DebtsPage = ({ section }: DebtsPageProps) => {
   useEffect(() => {
     fetchDebts();
     fetchAccounts();
+  }, [fetchDebts, fetchAccounts]);
+
+  useEffect(() => {
+    const handleDataUpdated = () => {
+      fetchDebts();
+      fetchAccounts();
+    };
+    window.addEventListener(ZYKAN_DATA_UPDATED_EVENT, handleDataUpdated);
+    return () =>
+      window.removeEventListener(ZYKAN_DATA_UPDATED_EVENT, handleDataUpdated);
   }, [fetchDebts, fetchAccounts]);
 
   // Mantener selectedDebt y selectedDebtForLedger sincronizados cuando se actualice la lista de deudas

@@ -28,6 +28,7 @@ import { api } from '../api/axios';
 
 import { useDashboard } from '../modules/dashboard';
 import { useAccounts } from '../modules/accounts';
+import { ZYKAN_DATA_UPDATED_EVENT } from '../modules/assistant';
 import {
   TransactionForm,
   ModalTransactionDetails,
@@ -135,6 +136,17 @@ export const DashboardPage = ({ section }: DashboardPageProps) => {
     fetchAccounts();
     fetchDebts();
   }, [fetchAccounts, fetchDebts]);
+
+  useEffect(() => {
+    const handleDataUpdated = () => {
+      loadSummary();
+      fetchAccounts();
+      fetchDebts();
+    };
+    window.addEventListener(ZYKAN_DATA_UPDATED_EVENT, handleDataUpdated);
+    return () =>
+      window.removeEventListener(ZYKAN_DATA_UPDATED_EVENT, handleDataUpdated);
+  }, [loadSummary, fetchAccounts, fetchDebts]);
 
   // Currency & Date formatters
   const formatCurrency = (val: number) =>

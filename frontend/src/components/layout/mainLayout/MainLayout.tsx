@@ -2,7 +2,7 @@ import { type ReactNode } from 'react';
 import { Sidebar } from '../sidebar/Sidebar';
 import { Header } from '../header/Header';
 import { useSidebar } from '../../../hooks';
-import { ModalWhatsAppLink } from '../../../modules/whatsapp';
+import { AssistantWidget } from '../../../modules/assistant';
 
 import './mainLayout.css';
 import '../sidebar/sidebar.css';
@@ -45,7 +45,7 @@ export const MainLayout = ({ children, section, username, email }: MainLayoutPro
         </main>
       </div>
 
-      <ModalWhatsAppLink id="whatsapp-link-modal" />
+      <AssistantWidget />
     
     </div>
   );
