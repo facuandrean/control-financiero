@@ -1,0 +1,261 @@
+import z from "zod";
+import { config } from "../../config";
+import { BOT_TOOL_REGISTRY } from "./whatsapp.tools";
+import {
+  computeCreditCardFirstDueDate,
+  formatCurrencyArs,
+  formatDisplayDateAr,
+} from "./whatsapp.date";
+import type {
+  BotDraftPayload,
+  BotUserCatalog,
+  ConversationTurn,
+  DownloadedMedia,
+  Phase1ToolName,
+  ProposedBotAction,
+} from "./whatsapp.types";
+
+const aiResponseSchema = z.object({
+  mode: z.enum(["ask_missing", "confirm_batch", "chat_reply"]),
+  transcript: z.string().nullable().optional(),
+  replyText: z.string().default(""),
+  actions: z
+    .array(
+      z.object({
+        id: z.string().optional(),
+        tool: z.enum([
+          "create_transaction",
+          "pay_credit_card_installment",
+          "pay_debt_installment",
+          "create_debt_or_charge",
+          "record_debt_payment",
+        ]),
+        summary: z.string().min(1),
+        createEntityName: z.string().nullable().optional(),
+        params: z.record(z.string(), z.unknown()),
+      })
+    )
+    .default([]),
+});
+
+export type AiInterpretationResult = {
+  mode: "ask_missing" | "confirm_batch" | "chat_reply";
+  transcript?: string | null;
+  replyText: string;
+  actions: ProposedBotAction[];
+};
+
+const buildSystemPrompt = (
+  catalog: BotUserCatalog,
+  currentDraft: BotDraftPayload | null
+): string => {
+  const toolDocs = Object.values(BOT_TOOL_REGISTRY)
+    .map((t) => `- ${t.name}: ${t.description}`)
+    .join("\n");
+
+  return [
+    "Sos el asistente financiero de Control Financiero (Argentina, moneda ARS entera sin centavos) por WhatsApp.",
+    "Tu ÚNICA tarea es interpretar mensajes de texto o audios en español (incluyendo modismos argentinos como 'lucas' = miles, 'mangos', 'en 3 cuotas', 'me transfirió', 'le presté') y devolver JSON ESTRICTO.",
+    "",
+    "REGLAS DE NEGOCIO CRÍTICAS:",
+    "1. Montos SIEMPRE enteros positivos en ARS (sin centavos/decimales). Ej: '15 lucas' = 15000, '2 mil quinientos' = 2500.",
+    `2. Fecha de hoy (Argentina UTC-3): ${catalog.today}. Si el usuario no menciona fecha, asumí ${catalog.today}. 'ayer' = un día antes.`,
+    "3. Si el usuario menciona varias operaciones en un solo mensaje/audio, incluí TODAS en el array `actions`.",
+    "4. Usá SOLO IDs reales del catálogo del usuario provisto abajo. NUNCA inventes UUIDs.",
+    "5. Si falta un dato OBLIGATORIO (ej. monto, cuenta para egreso/ingreso/transferencia, cuenta destino en transferencia, persona en deuda, o ambigüedad entre 2 cuentas/cuotas), devolvé mode='ask_missing' y agrupá TODAS las preguntas faltantes en UN SOLO `replyText` corto y claro (para ahorrar mensajes). Guardá en `actions` el borrador parcial si corresponde, o array vacío.",
+    "6. Campos OPCIONALES (categoría, entidad en transacciones, accountID en deudas): inferilos del catálogo si hay un match claro; si no hay match para categoría dejá categoryID=null. Si el usuario menciona una persona o comercio que NO existe en `entities`, dejá entityID=null y poné el nombre limpio en `createEntityName` (solo cuando el usuario explícitamente nombró una persona/comercio relevante, obligatorio para deudas).",
+    "7. Compras con Tarjeta de Crédito (`isCreditCard: true` en accounts): tipo='Expense', installments=1..72, date=fecha de compra en YYYY-MM-DD (el backend ajustará automáticamente la fecha de 1° vencimiento según closingDay/dueDate salvo que el usuario indique otro mes explícitamente). Nunca bloquees por límite de tarjeta.",
+    "8. Pagar cuota de tarjeta (`pay_credit_card_installment`) o de deuda (`pay_debt_installment`): NUNCA elijas una Tarjeta de Crédito como cuenta pagadora (`accountID`). En deuda podés usar accountID=null si el usuario dice 'solo libreta'.",
+    "9. Si el usuario ya tiene un borrador (`currentDraft`) y manda una corrección (ej. 'cambiá la 2 a Efectivo', 'sacá la 1', 'poné 6 cuotas'), modificá el borrador existente y devolvé mode='confirm_batch' con el lote actualizado.",
+    "10. Si el usuario solo saluda o pregunta qué podés hacer, devolvé mode='chat_reply' con una respuesta breve y amigable en español rioplatense.",
+    "",
+    "HERRAMIENTAS DISPONIBLES (Fase 1):",
+    toolDocs,
+    "",
+    "ESQUEMA JSON DE RESPUESTA OBLIGATORIO:",
+    JSON.stringify({
+      mode: "ask_missing | confirm_batch | chat_reply",
+      transcript: "string | null (si el input fue audio, transcripción breve de lo que dijo el usuario)",
+      replyText: "string (pregunta agrupada si ask_missing, o respuesta si chat_reply)",
+      actions: [
+        {
+          id: "1",
+          tool: "create_transaction | pay_credit_card_installment | pay_debt_installment | create_debt_or_charge | record_debt_payment",
+          summary: "Resumen corto y claro en español (ej: 'Egreso $15.000 - Supermercado (Mercado Pago · Comida)')",
+          createEntityName: "string | null (solo si hay que crear una Entidad nueva)",
+          params: {},
+        },
+      ],
+    }),
+    "",
+    "CATÁLOGO ACTIVO DEL USUARIO:",
+    JSON.stringify(catalog),
+    "",
+    "BORRADOR PENDIENTE ACTUAL (si existe):",
+    JSON.stringify(currentDraft),
+  ].join("\n");
+};
+
+/**
+ * Post-processes credit card Expense actions so the backend deterministically applies
+ * the card's closingDay/dueDate rule and enriches the confirmation summary with the exact due date.
+ */
+const enrichCreditCardActions = (
+  actions: ProposedBotAction[],
+  catalog: BotUserCatalog
+): ProposedBotAction[] => {
+  const accountsById = new Map(catalog.accounts.map((a) => [a.id, a]));
+
+  return actions.map((action, idx) => {
+    const normalizedAction: ProposedBotAction = {
+      ...action,
+      id: action.id || String(idx + 1),
+    };
+
+    if (normalizedAction.tool === "create_transaction") {
+      const params = { ...normalizedAction.params };
+      const accountID = typeof params.accountID === "string" ? params.accountID : "";
+      const account = accountsById.get(accountID);
+
+      if (account?.isCreditCard && params.type === "Expense") {
+        const rawDate =
+          typeof params.date === "string" && /^\d{4}-\d{2}-\d{2}$/.test(params.date)
+            ? params.date
+            : catalog.today;
+        const computedDueDate = computeCreditCardFirstDueDate(
+          rawDate,
+          account.closingDay,
+          account.dueDate
+        );
+        params.date = computedDueDate;
+
+        const installments = Math.max(1, Number(params.installments) || 1);
+        const amount = Number(params.amount) || 0;
+        const perInst = installments > 1 ? Math.floor(amount / installments) : amount;
+        const dueLabel = formatDisplayDateAr(computedDueDate);
+
+        if (!normalizedAction.summary.includes(dueLabel)) {
+          const suffix =
+            installments > 1
+              ? ` (${installments} cuotas de ${formatCurrencyArs(perInst)} · 1° vence ${dueLabel})`
+              : ` (vence ${dueLabel})`;
+          normalizedAction.summary = `${normalizedAction.summary}${suffix}`;
+        }
+      }
+
+      normalizedAction.params = params;
+    }
+
+    return normalizedAction;
+  });
+};
+
+export const interpretUserMessageWithGemini = async (input: {
+  text?: string;
+  audio?: DownloadedMedia;
+  catalog: BotUserCatalog;
+  currentDraft: BotDraftPayload | null;
+  history: ConversationTurn[];
+}): Promise<AiInterpretationResult> => {
+  if (!config.geminiApiKey) {
+    throw new Error("GEMINI_API_KEY no está configurada en el servidor");
+  }
+
+  const systemInstruction = buildSystemPrompt(input.catalog, input.currentDraft);
+
+  const contents: Array<{
+    role: "user" | "model";
+    parts: Array<
+      | { text: string }
+      | { inlineData: { mimeType: string; data: string } }
+    >;
+  }> = [];
+
+  for (const turn of input.history.slice(-6)) {
+    contents.push({
+      role: turn.role === "assistant" ? "model" : "user",
+      parts: [{ text: turn.text }],
+    });
+  }
+
+  const userParts: Array<
+    { text: string } | { inlineData: { mimeType: string; data: string } }
+  > = [];
+
+  if (input.audio) {
+    userParts.push({
+      inlineData: {
+        mimeType: input.audio.mimeType || "audio/ogg",
+        data: input.audio.buffer.toString("base64"),
+      },
+    });
+    userParts.push({
+      text: "Escuchá este audio del usuario, transcribilo brevemente en `transcript` e interpretá las operaciones financieras según las reglas y el catálogo.",
+    });
+  } else if (input.text) {
+    userParts.push({ text: input.text });
+  }
+
+  contents.push({ role: "user", parts: userParts });
+
+  const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+    config.geminiModel
+  )}:generateContent?key=${encodeURIComponent(config.geminiApiKey)}`;
+
+  const response = await fetch(endpoint, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      systemInstruction: {
+        parts: [{ text: systemInstruction }],
+      },
+      contents,
+      generationConfig: {
+        temperature: 0.1,
+        responseMimeType: "application/json",
+      },
+    }),
+  });
+
+  if (!response.ok) {
+    const errBody = await response.text().catch(() => "");
+    throw new Error(`Gemini API error (${response.status}): ${errBody.slice(0, 300)}`);
+  }
+
+  const json = (await response.json()) as {
+    candidates?: Array<{
+      content?: { parts?: Array<{ text?: string }> };
+    }>;
+  };
+
+  const rawText = json.candidates?.[0]?.content?.parts?.[0]?.text;
+  if (!rawText) {
+    throw new Error("Gemini no devolvió contenido interpretable");
+  }
+
+  let parsedJson: unknown;
+  try {
+    parsedJson = JSON.parse(rawText);
+  } catch {
+    throw new Error("La respuesta de Gemini no es JSON válido");
+  }
+
+  const validated = aiResponseSchema.parse(parsedJson);
+  const actions: ProposedBotAction[] = enrichCreditCardActions(
+    validated.actions.map((a, idx) => ({
+      id: a.id || String(idx + 1),
+      tool: a.tool as Phase1ToolName,
+      summary: a.summary,
+      createEntityName: a.createEntityName ?? null,
+      params: a.params,
+    })),
+    input.catalog
+  );
+
+  return {
+    mode: validated.mode,
+    transcript: validated.transcript ?? null,
+    replyText: validated.replyText,
+    actions,
+  };
+};
