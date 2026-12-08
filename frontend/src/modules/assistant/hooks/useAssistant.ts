@@ -51,6 +51,7 @@ const makeMsgId = () => `${Date.now()}-${Math.random().toString(36).slice(2, 8)}
 export const useAssistant = () => {
   const [messages, setMessages] = useState<AssistantChatMessage[]>([]);
   const [pendingActions, setPendingActions] = useState<ProposedAssistantAction[]>([]);
+  const [canConfirm, setCanConfirm] = useState(false);
   const [isInterpreting, setIsInterpreting] = useState(false);
   const [isConfirming, setIsConfirming] = useState(false);
   const [configured, setConfigured] = useState<boolean | null>(null);
@@ -119,8 +120,10 @@ export const useAssistant = () => {
 
         if (mode === 'confirm_batch' && actions.length > 0) {
           setPendingActions(actions);
+          setCanConfirm(true);
         } else if (mode === 'ask_missing') {
           setPendingActions(actions);
+          setCanConfirm(false);
         }
 
         setMessages((prev) => [
@@ -216,6 +219,7 @@ export const useAssistant = () => {
 
       if (failed.length === 0) {
         setPendingActions([]);
+        setCanConfirm(false);
         setMessages((prev) => [
           ...prev,
           {
@@ -230,6 +234,7 @@ export const useAssistant = () => {
         ]);
       } else {
         setPendingActions(remaining);
+        setCanConfirm(remaining.length > 0);
         setMessages((prev) => [
           ...prev,
           {
@@ -260,6 +265,7 @@ export const useAssistant = () => {
   const cancelPending = useCallback(() => {
     if (confirmingRef.current || interpretingRef.current) return;
     setPendingActions([]);
+    setCanConfirm(false);
     setMessages((prev) => [
       ...prev,
       {
@@ -274,12 +280,14 @@ export const useAssistant = () => {
     if (confirmingRef.current || interpretingRef.current) return;
     setMessages([]);
     setPendingActions([]);
+    setCanConfirm(false);
     setError(null);
   }, []);
 
   return {
     messages,
     pendingActions,
+    canConfirm,
     isInterpreting,
     isConfirming,
     configured,

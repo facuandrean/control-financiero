@@ -43,7 +43,7 @@ CREATE TABLE IF NOT EXISTS BotProcessedMessages (
 -- Required Environment Variables (backend/.env and Vercel Project Settings):
 --
 -- GEMINI_API_KEY=<from Google AI Studio>
--- GEMINI_MODEL=gemini-2.5-flash                       (optional, default)
+-- GEMINI_MODEL=gemini-3.5-flash-lite                  (optional, default)
 -- WHATSAPP_PHONE_NUMBER_ID=<from Meta WhatsApp API Setup>
 -- WHATSAPP_ACCESS_TOKEN=<Permanent or System User token from Meta>
 -- WHATSAPP_APP_SECRET=<Meta App Secret for X-Hub-Signature-256 HMAC>

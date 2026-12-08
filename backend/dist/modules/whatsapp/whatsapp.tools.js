@@ -73,27 +73,27 @@ exports.recordDebtPaymentToolSchema = zod_1.default.object({
 exports.BOT_TOOL_REGISTRY = {
     create_transaction: {
         name: "create_transaction",
-        description: "Registra un Ingreso (Income), Egreso (Expense), Transferencia (Transfer) o compra con Tarjeta de Crédito en 1 pago o cuotas (installments 1..72). Para tarjetas de crédito, date debe ser la fecha de vencimiento de la 1° cuota (calculada con closingDay/dueDate).",
+        description: "Registra un Ingreso (Income), Egreso (Expense), Transferencia (Transfer) o compra con Tarjeta de Crédito. Claves exactas en params: { type: 'Income'|'Expense'|'Transfer', amount: entero, accountID: uuid, toAccountID?: uuid|null (obligatorio en Transfer), categoryID?: uuid|null, entityID?: uuid|null, date: 'YYYY-MM-DD', description: string, installments?: 1..72 }.",
         schema: exports.createTransactionToolSchema,
     },
     pay_credit_card_installment: {
         name: "pay_credit_card_installment",
-        description: "Paga una cuota pendiente de Tarjeta de Crédito (transactionID del listado pendingCardInstallments) usando una cuenta de activo (accountID, nunca otra tarjeta).",
+        description: "Paga una cuota pendiente de Tarjeta de Crédito. Claves exactas en params: { transactionID: uuid (de pendingCardInstallments), accountID: uuid (cuenta de activo, nunca otra tarjeta) }.",
         schema: exports.payCardInstallmentToolSchema,
     },
     pay_debt_installment: {
         name: "pay_debt_installment",
-        description: "Paga o cobra una cuota pendiente de una Deuda/Cobro (installmentID del listado pendingDebtInstallments). accountID es opcional (null = solo libreta, o cuenta de activo, nunca tarjeta de crédito).",
+        description: "Paga o cobra una cuota pendiente de Deuda/Cobro. Claves exactas en params: { installmentID: uuid (de pendingDebtInstallments), accountID?: uuid|null (null = solo libreta, nunca tarjeta), date?: 'YYYY-MM-DD' }.",
         schema: exports.payDebtInstallmentToolSchema,
     },
     create_debt_or_charge: {
         name: "create_debt_or_charge",
-        description: "Crea una nueva deuda (Payable = yo debo, Receivable = me deben) o añade un cargo a una deuda abierta existente para esa entidad. Soporta cuotas (installments 1..72, firstDueDate) y createEntityName si la persona/comercio no existe todavía.",
+        description: "Crea una nueva deuda (Payable = yo debo, Receivable = me deben) o añade un cargo a una deuda abierta existente. Claves exactas en params: { entityID?: uuid|null (si es nueva usar createEntityName), type: 'Payable'|'Receivable', amount: entero, description: string, date: 'YYYY-MM-DD', accountID?: uuid|null, installments?: 1..72, firstDueDate?: 'YYYY-MM-DD'|null }.",
         schema: exports.createDebtOrChargeToolSchema,
     },
     record_debt_payment: {
         name: "record_debt_payment",
-        description: "Registra un pago o cobro manual sobre una deuda abierta (debtID del listado openDebts). accountID opcional (null = solo libreta).",
+        description: "Registra un pago o cobro manual sobre una deuda abierta. Claves exactas en params: { debtID: uuid (de openDebts), amount: entero, description: string, date: 'YYYY-MM-DD', accountID?: uuid|null }.",
         schema: exports.recordDebtPaymentToolSchema,
     },
 };

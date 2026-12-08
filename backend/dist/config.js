@@ -21,5 +21,5 @@ exports.config = {
     whatsappBotPhoneDisplay: process.env.WHATSAPP_BOT_PHONE_DISPLAY || '',
     whatsappGraphVersion: process.env.WHATSAPP_GRAPH_VERSION || 'v22.0',
     geminiApiKey: process.env.GEMINI_API_KEY || '',
-    geminiModel: process.env.GEMINI_MODEL || 'gemini-2.5-flash',
+    geminiModel: process.env.GEMINI_MODEL || 'gemini-3.5-flash-lite',
 };

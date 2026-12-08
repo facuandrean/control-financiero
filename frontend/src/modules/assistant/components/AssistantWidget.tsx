@@ -36,6 +36,7 @@ export const AssistantWidget = () => {
   const {
     messages,
     pendingActions,
+    canConfirm,
     isInterpreting,
     isConfirming,
     configured,
@@ -239,7 +240,7 @@ export const AssistantWidget = () => {
               </div>
             )}
 
-            {pendingActions.length > 0 && !isInterpreting && (
+            {canConfirm && pendingActions.length > 0 && !isInterpreting && (
               <div className="assistant-confirm-card">
                 <div className="assistant-confirm-title">
                   {pendingActions.length === 1

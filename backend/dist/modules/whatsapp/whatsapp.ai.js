@@ -6,12 +6,17 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.interpretUserMessageWithGemini = exports.enrichCreditCardActions = void 0;
 const zod_1 = __importDefault(require("zod"));
 const config_1 = require("../../config");
+const AppError_1 = require("../../core/utils/AppError");
 const whatsapp_tools_1 = require("./whatsapp.tools");
 const whatsapp_date_1 = require("./whatsapp.date");
 const aiResponseSchema = zod_1.default.object({
     mode: zod_1.default.enum(["ask_missing", "confirm_batch", "chat_reply"]),
     transcript: zod_1.default.string().nullable().optional(),
-    replyText: zod_1.default.string().default(""),
+    replyText: zod_1.default
+        .string()
+        .nullable()
+        .optional()
+        .transform((v) => v ?? ""),
     actions: zod_1.default
         .array(zod_1.default.object({
         id: zod_1.default.string().optional(),
@@ -24,9 +29,12 @@ const aiResponseSchema = zod_1.default.object({
         ]),
         summary: zod_1.default.string().min(1),
         createEntityName: zod_1.default.string().nullable().optional(),
+        dueDateResolved: zod_1.default.boolean().optional(),
         params: zod_1.default.record(zod_1.default.string(), zod_1.default.unknown()),
     }))
-        .default([]),
+        .nullable()
+        .optional()
+        .transform((v) => v ?? []),
 });
 const buildSystemPrompt = (catalog, currentDraft) => {
     const toolDocs = Object.values(whatsapp_tools_1.BOT_TOOL_REGISTRY)
@@ -37,13 +45,13 @@ const buildSystemPrompt = (catalog, currentDraft) => {
         "Tu ÚNICA tarea es interpretar mensajes de texto o audios en español (incluyendo modismos argentinos como 'lucas' = miles, 'mangos', 'en 3 cuotas', 'me transfirió', 'le presté') y devolver JSON ESTRICTO.",
         "",
         "REGLAS DE NEGOCIO CRÍTICAS:",
-        "1. Montos SIEMPRE enteros positivos en ARS (sin centavos/decimales). Ej: '15 lucas' = 15000, '2 mil quinientos' = 2500.",
+        "1. Montos SIEMPRE enteros positivos en ARS (sin centavos/decimales). Ej: '15 lucas' = 15000, '2 mil quinientos' = 2500. Si el usuario pasa centavos (ej. '48777,75'), redondeá al entero más cercano (48778) y aclaralo brevemente en el `summary`.",
         `2. Fecha de hoy (Argentina UTC-3): ${catalog.today}. Si el usuario no menciona fecha, asumí ${catalog.today}. 'ayer' = un día antes.`,
         "3. Si el usuario menciona varias operaciones en un solo mensaje/audio, incluí TODAS en el array `actions`.",
         "4. Usá SOLO IDs reales del catálogo del usuario provisto abajo. NUNCA inventes UUIDs.",
-        "5. Si falta un dato OBLIGATORIO (ej. monto, cuenta para egreso/ingreso/transferencia, cuenta destino en transferencia, persona en deuda, o ambigüedad entre 2 cuentas/cuotas), devolvé mode='ask_missing' y agrupá TODAS las preguntas faltantes en UN SOLO `replyText` corto y claro (para ahorrar mensajes). Guardá en `actions` el borrador parcial si corresponde, o array vacío.",
+        "5. Si falta un dato OBLIGATORIO (ej. monto, descripción/motivo de la compra, cuenta para egreso/ingreso/transferencia, cuenta destino en transferencia, persona en deuda, o ambigüedad entre 2 cuentas/cuotas), devolvé mode='ask_missing' y agrupá TODAS las preguntas faltantes en UN SOLO `replyText` corto y claro (para ahorrar mensajes). Guardá en `actions` el borrador parcial si corresponde, o array vacío.",
         "6. Campos OPCIONALES (categoría, entidad en transacciones, accountID en deudas): inferilos del catálogo si hay un match claro; si no hay match para categoría dejá categoryID=null. Si el usuario menciona una persona o comercio que NO existe en `entities`, dejá entityID=null y poné el nombre limpio en `createEntityName` (solo cuando el usuario explícitamente nombró una persona/comercio relevante, obligatorio para deudas).",
-        "7. Compras con Tarjeta de Crédito (`isCreditCard: true` en accounts): tipo='Expense', installments=1..72, date=fecha de compra en YYYY-MM-DD (el backend ajustará automáticamente la fecha de 1° vencimiento según closingDay/dueDate salvo que el usuario indique otro mes explícitamente). Nunca bloquees por límite de tarjeta.",
+        "7. Compras con Tarjeta de Crédito (`isCreditCard: true` en accounts): tipo='Expense', installments=1..72. Si el usuario indica EXPLÍCITAMENTE en qué mes empieza a pagar (ej. 'la empiezo a pagar en diciembre de este año'), poné `date` en ese mes usando el `dueDate` de la tarjeta (ej. '2026-12-10') y poné `dueDateResolved: true`. Si NO indica el mes de pago, poné `date` = fecha de compra y `dueDateResolved: false` (el backend calculará el vencimiento con `closingDay`/`dueDate`). Nunca bloquees por límite de tarjeta.",
         "8. Pagar cuota de tarjeta (`pay_credit_card_installment`) o de deuda (`pay_debt_installment`): NUNCA elijas una Tarjeta de Crédito como cuenta pagadora (`accountID`). En deuda podés usar accountID=null si el usuario dice 'solo libreta'.",
         "9. Si el usuario ya tiene un borrador (`currentDraft`) y manda una corrección (ej. 'cambiá la 2 a Efectivo', 'sacá la 1', 'poné 6 cuotas'), modificá el borrador existente y devolvé mode='confirm_batch' con el lote actualizado.",
         "10. Si el usuario solo saluda o pregunta qué podés hacer, devolvé mode='chat_reply' con una respuesta breve y amigable en español rioplatense.",
@@ -62,6 +70,7 @@ const buildSystemPrompt = (catalog, currentDraft) => {
                     tool: "create_transaction | pay_credit_card_installment | pay_debt_installment | create_debt_or_charge | record_debt_payment",
                     summary: "Resumen corto y claro en español (ej: 'Egreso $15.000 - Supermercado (Mercado Pago · Comida)')",
                     createEntityName: "string | null (solo si hay que crear una Entidad nueva)",
+                    dueDateResolved: "boolean (true solo si el usuario fijó explícitamente el mes/fecha de vencimiento de 1° cuota en tarjeta)",
                     params: {},
                 },
             ],
@@ -166,19 +175,34 @@ const interpretUserMessageWithGemini = async (input) => {
     });
     if (!response.ok) {
         const errBody = await response.text().catch(() => "");
-        throw new Error(`Gemini API error (${response.status}): ${errBody.slice(0, 300)}`);
+        console.error(`[Gemini API] HTTP ${response.status}:`, errBody.slice(0, 500));
+        if (response.status === 429) {
+            throw new AppError_1.AppError("Se alcanzó temporalmente el límite gratuito de Gemini. Esperá unos segundos e intentá nuevamente.", 429, "GEMINI_RATE_LIMIT");
+        }
+        if (response.status === 401 || response.status === 403) {
+            throw new AppError_1.AppError("La GEMINI_API_KEY configurada no es válida o no tiene permisos.", 502, "GEMINI_AUTH_ERROR");
+        }
+        if (response.status === 404) {
+            throw new AppError_1.AppError(`El modelo de Gemini '${config_1.config.geminiModel}' no está disponible. Revisá GEMINI_MODEL en el servidor.`, 502, "GEMINI_MODEL_NOT_FOUND");
+        }
+        throw new AppError_1.AppError("El servicio de IA no respondió correctamente. Intentá nuevamente en unos segundos.", 502, "GEMINI_UPSTREAM_ERROR");
     }
     const json = (await response.json());
     const rawText = json.candidates?.[0]?.content?.parts?.[0]?.text;
     if (!rawText) {
-        throw new Error("Gemini no devolvió contenido interpretable");
+        throw new AppError_1.AppError("El asistente no pudo interpretar el mensaje. Probá reformularlo.", 502, "GEMINI_EMPTY_RESPONSE");
     }
+    const cleanedJsonText = rawText
+        .trim()
+        .replace(/^```(?:json)?\s*/i, "")
+        .replace(/\s*```$/i, "")
+        .trim();
     let parsedJson;
     try {
-        parsedJson = JSON.parse(rawText);
+        parsedJson = JSON.parse(cleanedJsonText);
     }
     catch {
-        throw new Error("La respuesta de Gemini no es JSON válido");
+        throw new AppError_1.AppError("El asistente devolvió un formato inesperado. Intentá nuevamente.", 502, "GEMINI_INVALID_JSON");
     }
     const validated = aiResponseSchema.parse(parsedJson);
     const actions = (0, exports.enrichCreditCardActions)(validated.actions.map((a, idx) => ({
@@ -186,6 +210,7 @@ const interpretUserMessageWithGemini = async (input) => {
         tool: a.tool,
         summary: a.summary,
         createEntityName: a.createEntityName ?? null,
+        dueDateResolved: a.dueDateResolved,
         params: a.params,
     })), input.catalog, input.currentDraft);
     return {
