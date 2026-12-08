@@ -5,6 +5,7 @@ import { config } from "../../config";
 import { accountService } from "../accounts/accounts.service";
 import { categoryService } from "../categories/categories.service";
 import { entityService } from "../entities/entities.service";
+import type { Entity } from "../entities/entities.types";
 import { transactionService } from "../transactions/transactions.service";
 import { debtService } from "../debts/debts.service";
 import { dashboardService } from "../dashboard/dashboard.service";
@@ -87,12 +88,14 @@ const buildUserCatalog = async (userID: string): Promise<BotUserCatalog> => {
       .filter((e) => e.status === "Active")
       .map((e) => ({ id: e.id, name: e.name })),
     openDebts: allDebts
-      .filter((d) => d.status !== "Settled" && d.balance > 0)
+      .filter((d) => d.status !== "Settled" && d.balance > 0 && Boolean(d.entityID))
       .map((d) => ({
         id: d.id,
-        entityID: d.entityID,
+        entityID: d.entityID as string,
         entityName: d.entity?.name || "Entidad",
-        type: d.type,
+        type: (d.type === "Receivable" ? "Receivable" : "Payable") as
+          | "Payable"
+          | "Receivable",
         balance: d.balance,
       })),
     pendingCardInstallments: (summary?.pendingInstallments || []).map((inst) => ({
@@ -117,7 +120,10 @@ const buildUserCatalog = async (userID: string): Promise<BotUserCatalog> => {
 
 const productionExecutors: BotToolExecutors = {
   createEntity: async (userID, name) => {
-    const created = await entityService.createEntity({ name, userID });
+    const created = (await entityService.createEntity({ name, userID })) as Entity;
+    if (!created?.id) {
+      throw new Error("No se pudo crear la entidad");
+    }
     return { id: created.id, name: created.name };
   },
   createTransaction: async (userID, params) => {

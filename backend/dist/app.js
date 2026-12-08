@@ -16,6 +16,7 @@ const transactions_routes_1 = __importDefault(require("./modules/transactions/tr
 const entities_routes_1 = __importDefault(require("./modules/entities/entities.routes"));
 const debts_routes_1 = __importDefault(require("./modules/debts/debts.routes"));
 const dashboard_routes_1 = __importDefault(require("./modules/dashboard/dashboard.routes"));
+const whatsapp_routes_1 = __importDefault(require("./modules/whatsapp/whatsapp.routes"));
 const app = (0, express_1.default)();
 const allowedOrigins = [
     'https://zykanapp.vercel.app',
@@ -33,7 +34,13 @@ app.use((0, cors_1.default)({
     },
     credentials: true,
 }));
-app.use(express_1.default.json());
+app.use(express_1.default.json({
+    verify: (req, _res, buf) => {
+        if (req.url?.startsWith('/api/whatsapp/webhook')) {
+            req.rawBody = buf;
+        }
+    },
+}));
 app.use((0, cookie_parser_1.default)());
 app.get('/', (req, res) => {
     res.send('Control Financiero API - OK');
@@ -47,6 +54,7 @@ app.use('/api/entities', entities_routes_1.default);
 app.use('/api/debts', debts_routes_1.default);
 app.use('/api/dashboard', dashboard_routes_1.default);
 app.use('/dashboard', dashboard_routes_1.default);
+app.use('/api/whatsapp', whatsapp_routes_1.default);
 app.use(error_middleware_1.globalErrorHandler);
 if (!process.env.VERCEL) {
     app.listen(config_1.config.port, () => {

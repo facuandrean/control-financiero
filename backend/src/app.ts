@@ -13,6 +13,7 @@ import transactionRoutes from './modules/transactions/transactions.routes';
 import entityRoutes from './modules/entities/entities.routes';
 import debtRoutes from './modules/debts/debts.routes';
 import dashboardRoutes from './modules/dashboard/dashboard.routes';
+import whatsappRoutes from './modules/whatsapp/whatsapp.routes';
 
 
 const app: Application = express();
@@ -34,7 +35,15 @@ app.use(cors({
   credentials: true,
 }));
 
-app.use(express.json());
+app.use(
+  express.json({
+    verify: (req, _res, buf) => {
+      if (req.url?.startsWith('/api/whatsapp/webhook')) {
+        (req as Request & { rawBody?: Buffer }).rawBody = buf;
+      }
+    },
+  })
+);
 app.use(cookieParser());
 
 app.get('/', (req, res) => {
@@ -50,6 +59,7 @@ app.use('/api/entities', entityRoutes);
 app.use('/api/debts', debtRoutes);
 app.use('/api/dashboard', dashboardRoutes);
 app.use('/dashboard', dashboardRoutes);
+app.use('/api/whatsapp', whatsappRoutes);
 
 app.use(globalErrorHandler);
 
