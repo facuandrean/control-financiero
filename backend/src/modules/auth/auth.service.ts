@@ -85,6 +85,13 @@ export const authService = {
       throw new AppError("Sesión no válida o expirada", 401, "INVALID_REFRESH_TOKEN");
     }
 
+    // Extender ventana deslizante de 7 días para usuarios activos
+    const extendedExpiresAt = new Date(Date.now() + 1000 * 60 * 60 * 24 * 7).toISOString();
+    await db
+      .update(sessions)
+      .set({ expiresAt: extendedExpiresAt })
+      .where(eq(sessions.id, sessionData.id));
+
     const accessToken = jwt.sign({ id: sessionData.userID }, config.accessTokenSecret!, { expiresIn: "15m" });
 
     return { accessToken };

@@ -38,14 +38,15 @@ const PublicRoute = ({ children }: { children: React.ReactNode }) => {
 };
 
 function App() {
-  const { isAuthenticated, checkAuth } = useAuthStore();
+  const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
+  const checkAuth = useAuthStore((state) => state.checkAuth);
 
   useEffect(() => {
-    // Si la sesión está marcada como activa, verificamos silenciosamente que la cookie siga viva en el servidor
-    if (isAuthenticated) {
+    // Verificar sesión una sola vez al montar la app si había sesión persistida
+    if (useAuthStore.getState().isAuthenticated) {
       checkAuth();
     }
-  }, [checkAuth, isAuthenticated]);
+  }, [checkAuth]);
 
   return (
     <BrowserRouter>

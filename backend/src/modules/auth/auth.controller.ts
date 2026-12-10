@@ -13,7 +13,7 @@ const isProduction = process.env.NODE_ENV === 'production' || !!process.env.VERC
 export const cookieBaseOptions = {
   httpOnly: true,
   secure: isProduction,
-  sameSite: (isProduction ? 'none' : 'lax') as 'none' | 'lax',
+  sameSite: 'lax' as const,
   path: '/',
 };
 
@@ -80,15 +80,22 @@ export const authController = {
 
       const { accessToken } = await authService.validateRefreshToken(refreshToken);
 
-      // Actualizamos la cookie del Access Token
+      // Actualizamos la cookie del Access Token y extendemos la ventana del Refresh Token (7 días)
       res.cookie('accessToken', accessToken, {
         ...cookieBaseOptions,
         maxAge: 15 * 60 * 1000
       });
 
+      res.cookie('refreshToken', refreshToken, {
+        ...cookieBaseOptions,
+        maxAge: 7 * 24 * 60 * 60 * 1000
+      });
+
       return sendSuccess(res, null, "Token actualizado con éxito");
     } catch (error) {
-      clearAuthCookies(res);
+      if (error instanceof AppError && (error.statusCode === 401 || error.statusCode === 403)) {
+        clearAuthCookies(res);
+      }
       next(error);
     }
   },

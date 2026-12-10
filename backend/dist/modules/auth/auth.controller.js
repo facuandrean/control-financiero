@@ -16,7 +16,7 @@ const isProduction = process.env.NODE_ENV === 'production' || !!process.env.VERC
 exports.cookieBaseOptions = {
     httpOnly: true,
     secure: isProduction,
-    sameSite: (isProduction ? 'none' : 'lax'),
+    sameSite: 'lax',
     path: '/',
 };
 const clearAuthCookies = (res) => {
@@ -71,15 +71,21 @@ exports.authController = {
                 throw new AppError_1.AppError("No se proporcionó Refresh Token", 401, "AUTH_NO_TOKEN");
             }
             const { accessToken } = await auth_service_1.authService.validateRefreshToken(refreshToken);
-            // Actualizamos la cookie del Access Token
+            // Actualizamos la cookie del Access Token y extendemos la ventana del Refresh Token (7 días)
             res.cookie('accessToken', accessToken, {
                 ...exports.cookieBaseOptions,
                 maxAge: 15 * 60 * 1000
             });
+            res.cookie('refreshToken', refreshToken, {
+                ...exports.cookieBaseOptions,
+                maxAge: 7 * 24 * 60 * 60 * 1000
+            });
             return (0, responses_1.sendSuccess)(res, null, "Token actualizado con éxito");
         }
         catch (error) {
-            (0, exports.clearAuthCookies)(res);
+            if (error instanceof AppError_1.AppError && (error.statusCode === 401 || error.statusCode === 403)) {
+                (0, exports.clearAuthCookies)(res);
+            }
             next(error);
         }
     },

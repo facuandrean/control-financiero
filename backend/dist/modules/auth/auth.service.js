@@ -69,6 +69,12 @@ exports.authService = {
             await db_1.db.delete(auth_schema_1.sessions).where((0, drizzle_orm_1.eq)(auth_schema_1.sessions.id, sessionData.id));
             throw new AppError_1.AppError("Sesión no válida o expirada", 401, "INVALID_REFRESH_TOKEN");
         }
+        // Extender ventana deslizante de 7 días para usuarios activos
+        const extendedExpiresAt = new Date(Date.now() + 1000 * 60 * 60 * 24 * 7).toISOString();
+        await db_1.db
+            .update(auth_schema_1.sessions)
+            .set({ expiresAt: extendedExpiresAt })
+            .where((0, drizzle_orm_1.eq)(auth_schema_1.sessions.id, sessionData.id));
         const accessToken = jsonwebtoken_1.default.sign({ id: sessionData.userID }, config_1.config.accessTokenSecret, { expiresIn: "15m" });
         return { accessToken };
     },

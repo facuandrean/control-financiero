@@ -96,8 +96,10 @@ api.interceptors.response.use(
     } catch (refreshError) {
       processQueue(refreshError as AxiosError);
       
-      // Notificar al store de autenticación para limpiar el estado y forzar redirección limpia
-      if (onAuthFailureCallback) {
+      const status = axios.isAxiosError(refreshError) ? refreshError.response?.status : undefined;
+      // Solo limpiar el estado de sesión ante rechazo explícito 401/403 (sesión expirada/inválida),
+      // evitando expulsar al usuario por errores transitorios de red o 5xx.
+      if ((status === 401 || status === 403) && onAuthFailureCallback) {
         onAuthFailureCallback();
       }
 
