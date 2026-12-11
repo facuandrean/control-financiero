@@ -9,6 +9,7 @@ const entities_schema_1 = require("../entities/entities.schema");
 const drizzle_orm_1 = require("drizzle-orm");
 const debts_service_1 = require("../debts/debts.service");
 const transactions_service_1 = require("../transactions/transactions.service");
+const dashboard_date_1 = require("./dashboard.date");
 const toAccounts = (0, drizzle_orm_1.aliasedTable)(accounts_schema_1.accounts, "to_accounts");
 exports.dashboardService = {
     getSummary: async (userID, month, year) => {
@@ -100,7 +101,8 @@ exports.dashboardService = {
                 ? Math.round((cat.totalAmount / monthlyExpense) * 100)
                 : 0,
         }));
-        // 6. Recent Transactions (Últimas 5 transacciones)
+        // 6. Recent Transactions (Últimas 5 transacciones hasta el fin del mes seleccionado)
+        const nextMonthStart = (0, dashboard_date_1.getNextMonthStart)(currentYear, currentMonth);
         const recentRows = await db_1.db
             .select({
             id: transactions_schema_1.transactions.id,
@@ -124,7 +126,7 @@ exports.dashboardService = {
             .leftJoin(toAccounts, (0, drizzle_orm_1.eq)(transactions_schema_1.transactions.toAccountID, toAccounts.id))
             .leftJoin(categories_schema_1.categories, (0, drizzle_orm_1.eq)(transactions_schema_1.transactions.categoryID, categories_schema_1.categories.id))
             .leftJoin(entities_schema_1.entities, (0, drizzle_orm_1.eq)(transactions_schema_1.transactions.entityID, entities_schema_1.entities.id))
-            .where((0, drizzle_orm_1.eq)(transactions_schema_1.transactions.userID, userID))
+            .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(transactions_schema_1.transactions.userID, userID), (0, drizzle_orm_1.lt)(transactions_schema_1.transactions.date, nextMonthStart)))
             .orderBy((0, drizzle_orm_1.desc)(transactions_schema_1.transactions.date), (0, drizzle_orm_1.desc)(transactions_schema_1.transactions.createdAt))
             .limit(5)
             .all();

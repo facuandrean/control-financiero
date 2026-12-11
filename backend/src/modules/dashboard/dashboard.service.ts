@@ -3,10 +3,11 @@ import { transactions } from "../transactions/transactions.schema";
 import { accounts } from "../accounts/accounts.schema";
 import { categories } from "../categories/categories.schema";
 import { entities } from "../entities/entities.schema";
-import { and, desc, eq, like, aliasedTable } from "drizzle-orm";
+import { and, desc, eq, like, lt, aliasedTable } from "drizzle-orm";
 import { debtService } from "../debts/debts.service";
 import { transactionService } from "../transactions/transactions.service";
 import { DashboardSummary } from "./dashboard.types";
+import { getNextMonthStart } from "./dashboard.date";
 
 const toAccounts = aliasedTable(accounts, "to_accounts");
 
@@ -126,7 +127,8 @@ export const dashboardService = {
           : 0,
     }));
 
-    // 6. Recent Transactions (Últimas 5 transacciones)
+    // 6. Recent Transactions (Últimas 5 transacciones hasta el fin del mes seleccionado)
+    const nextMonthStart = getNextMonthStart(currentYear, currentMonth);
     const recentRows = await db
       .select({
         id: transactions.id,
@@ -150,7 +152,12 @@ export const dashboardService = {
       .leftJoin(toAccounts, eq(transactions.toAccountID, toAccounts.id))
       .leftJoin(categories, eq(transactions.categoryID, categories.id))
       .leftJoin(entities, eq(transactions.entityID, entities.id))
-      .where(eq(transactions.userID, userID))
+      .where(
+        and(
+          eq(transactions.userID, userID),
+          lt(transactions.date, nextMonthStart)
+        )
+      )
       .orderBy(desc(transactions.date), desc(transactions.createdAt))
       .limit(5)
       .all();
