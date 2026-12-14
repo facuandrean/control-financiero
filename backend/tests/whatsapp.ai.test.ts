@@ -24,10 +24,24 @@ const fetchGeminiWithRetry = (
       opts?: {
         fetchImpl?: typeof fetch;
         retryDelaysMs?: number[];
+        timeoutMs?: number;
       }
     ) => Promise<Response>;
   }
 ).fetchGeminiWithRetry;
+
+const fetchGeminiAcrossModels = (
+  aiModule as unknown as {
+    fetchGeminiAcrossModels?: (opts: {
+      models: string[];
+      apiKey: string;
+      body: string;
+      fetchImpl?: typeof fetch;
+      primaryRetryDelaysMs?: number[];
+      timeoutMs?: number;
+    }) => Promise<{ response: Response; model: string }>;
+  }
+).fetchGeminiAcrossModels;
 
 describe("whatsapp.ai resilience helpers", () => {
   it("normalizes Gemini contents by stripping empty/leading model turns and merging consecutive same-role turns", () => {
@@ -103,5 +117,59 @@ describe("whatsapp.ai resilience helpers", () => {
     });
     assert.equal(res429.status, 429);
     assert.equal(calls429, 1);
+  });
+
+  it("falls back to secondary model when primary model returns 503", async () => {
+    assert.equal(typeof fetchGeminiAcrossModels, "function");
+
+    const requestedUrls: string[] = [];
+    const mockFetch = (async (input: string | URL | Request) => {
+      const url = String(input);
+      requestedUrls.push(url);
+      if (url.includes("gemini-3.5-flash-lite")) {
+        return new Response("overloaded", { status: 503 });
+      }
+      if (url.includes("gemini-3.1-flash-lite")) {
+        return new Response(JSON.stringify({ ok: true }), { status: 200 });
+      }
+      return new Response("unexpected", { status: 500 });
+    }) as unknown as typeof fetch;
+
+    const result = await fetchGeminiAcrossModels!({
+      models: ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"],
+      apiKey: "test-key",
+      body: "{}",
+      fetchImpl: mockFetch,
+      primaryRetryDelaysMs: [1],
+      timeoutMs: 1000,
+    });
+
+    assert.equal(result.response.status, 200);
+    assert.equal(result.model, "gemini-3.1-flash-lite");
+    // 2 attempts on primary (initial + 1 retry) + 1 attempt on fallback
+    assert.equal(requestedUrls.length, 3);
+  });
+
+  it("does not fall back to secondary models on 400 or 401 client/auth errors", async () => {
+    assert.equal(typeof fetchGeminiAcrossModels, "function");
+
+    let calls = 0;
+    const mockFetch = (async () => {
+      calls += 1;
+      return new Response("invalid key", { status: 401 });
+    }) as unknown as typeof fetch;
+
+    const result = await fetchGeminiAcrossModels!({
+      models: ["gemini-3.5-flash-lite", "gemini-3.1-flash-lite"],
+      apiKey: "bad-key",
+      body: "{}",
+      fetchImpl: mockFetch,
+      primaryRetryDelaysMs: [1],
+      timeoutMs: 1000,
+    });
+
+    assert.equal(result.response.status, 401);
+    assert.equal(result.model, "gemini-3.5-flash-lite");
+    assert.equal(calls, 1);
   });
 });

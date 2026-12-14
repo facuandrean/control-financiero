@@ -3,7 +3,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.interpretUserMessageWithGemini = exports.fetchGeminiWithRetry = exports.normalizeGeminiContents = exports.enrichCreditCardActions = void 0;
+exports.interpretUserMessageWithGemini = exports.fetchGeminiAcrossModels = exports.fetchGeminiWithRetry = exports.normalizeGeminiContents = exports.buildGeminiModelChain = exports.DEFAULT_GEMINI_FALLBACK_MODELS = exports.enrichCreditCardActions = void 0;
 const zod_1 = __importDefault(require("zod"));
 const config_1 = require("../../config");
 const AppError_1 = require("../../core/utils/AppError");
@@ -131,7 +131,15 @@ const enrichCreditCardActions = (actions, catalog, previousDraft = null) => {
 };
 exports.enrichCreditCardActions = enrichCreditCardActions;
 const RETRYABLE_GEMINI_STATUSES = new Set([500, 502, 503, 504]);
-const DEFAULT_GEMINI_RETRY_DELAYS_MS = [700, 1500];
+const FALLBACKABLE_GEMINI_STATUSES = new Set([404, 429, 500, 502, 503, 504]);
+const DEFAULT_GEMINI_RETRY_DELAYS_MS = [500];
+const DEFAULT_GEMINI_TIMEOUT_MS = 8000;
+exports.DEFAULT_GEMINI_FALLBACK_MODELS = [
+    "gemini-3.1-flash-lite",
+    "gemini-3.1-flash-lite-preview",
+];
+const buildGeminiModelChain = (primaryModel) => Array.from(new Set([primaryModel, ...exports.DEFAULT_GEMINI_FALLBACK_MODELS].filter(Boolean)));
+exports.buildGeminiModelChain = buildGeminiModelChain;
 const waitMs = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 /**
  * Normalizes chat history + current user turn into valid Gemini `contents`:
@@ -170,18 +178,20 @@ const normalizeGeminiContents = (history, userParts) => {
 };
 exports.normalizeGeminiContents = normalizeGeminiContents;
 /**
- * Calls the Gemini REST endpoint with bounded retries on transient 5xx / network errors.
- * Never retries 4xx client/quota errors so feedback stays immediate.
+ * Calls the Gemini REST endpoint with bounded retries and per-attempt timeout
+ * on transient 5xx / network errors. Never retries 4xx client/quota errors.
  */
 const fetchGeminiWithRetry = async (endpoint, body, opts) => {
     const fetchImpl = opts?.fetchImpl ?? fetch;
     const retryDelays = opts?.retryDelaysMs ?? DEFAULT_GEMINI_RETRY_DELAYS_MS;
+    const timeoutMs = opts?.timeoutMs ?? DEFAULT_GEMINI_TIMEOUT_MS;
     let lastNetworkError = null;
     for (let attempt = 0; attempt <= retryDelays.length; attempt += 1) {
         try {
             const response = await fetchImpl(endpoint, {
                 method: "POST",
                 headers: { "Content-Type": "application/json" },
+                signal: AbortSignal.timeout(timeoutMs),
                 body,
             });
             if (response.ok ||
@@ -196,13 +206,53 @@ const fetchGeminiWithRetry = async (endpoint, body, opts) => {
             if (attempt === retryDelays.length) {
                 throw err;
             }
-            console.warn(`[Gemini API] Network error on attempt ${attempt + 1}; retrying in ${retryDelays[attempt]}ms`);
+            console.warn(`[Gemini API] Network/timeout error on attempt ${attempt + 1}; retrying in ${retryDelays[attempt]}ms`);
         }
         await waitMs(retryDelays[attempt]);
     }
     throw lastNetworkError ?? new Error("Gemini request failed after retries");
 };
 exports.fetchGeminiWithRetry = fetchGeminiWithRetry;
+/**
+ * Tries the primary Gemini model (with 1 short retry) and automatically falls back
+ * across secondary Flash-Lite models if the primary pool returns 503/429/5xx/404 or times out.
+ * Fails fast without fallback on 400/401/403 client/auth errors.
+ */
+const fetchGeminiAcrossModels = async (opts) => {
+    const { models, apiKey, body, fetchImpl, primaryRetryDelaysMs = DEFAULT_GEMINI_RETRY_DELAYS_MS, timeoutMs = DEFAULT_GEMINI_TIMEOUT_MS, } = opts;
+    let lastResult = null;
+    let lastError = null;
+    for (let i = 0; i < models.length; i += 1) {
+        const model = models[i];
+        const isLastModel = i === models.length - 1;
+        const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+        try {
+            const response = await (0, exports.fetchGeminiWithRetry)(endpoint, body, {
+                fetchImpl,
+                retryDelaysMs: i === 0 ? primaryRetryDelaysMs : [],
+                timeoutMs,
+            });
+            if (response.ok || !FALLBACKABLE_GEMINI_STATUSES.has(response.status) || isLastModel) {
+                return { response, model };
+            }
+            lastResult = { response, model };
+            console.warn(`[Gemini API] Model '${model}' returned HTTP ${response.status}; falling back to '${models[i + 1]}'`);
+        }
+        catch (err) {
+            lastError = err;
+            if (isLastModel) {
+                if (lastResult)
+                    return lastResult;
+                throw err;
+            }
+            console.warn(`[Gemini API] Model '${model}' failed (${err instanceof Error ? err.message : "error"}); falling back to '${models[i + 1]}'`);
+        }
+    }
+    if (lastResult)
+        return lastResult;
+    throw lastError ?? new Error("All Gemini models failed");
+};
+exports.fetchGeminiAcrossModels = fetchGeminiAcrossModels;
 const interpretUserMessageWithGemini = async (input) => {
     if (!config_1.config.geminiApiKey) {
         throw new Error("GEMINI_API_KEY no está configurada en el servidor");
@@ -224,7 +274,7 @@ const interpretUserMessageWithGemini = async (input) => {
         userParts.push({ text: input.text });
     }
     const contents = (0, exports.normalizeGeminiContents)(input.history, userParts);
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(config_1.config.geminiModel)}:generateContent?key=${encodeURIComponent(config_1.config.geminiApiKey)}`;
+    const modelChain = (0, exports.buildGeminiModelChain)(config_1.config.geminiModel);
     const requestBody = JSON.stringify({
         systemInstruction: {
             parts: [{ text: systemInstruction }],
@@ -236,16 +286,23 @@ const interpretUserMessageWithGemini = async (input) => {
         },
     });
     let response;
+    let activeModel = config_1.config.geminiModel;
     try {
-        response = await (0, exports.fetchGeminiWithRetry)(endpoint, requestBody);
+        const result = await (0, exports.fetchGeminiAcrossModels)({
+            models: modelChain,
+            apiKey: config_1.config.geminiApiKey,
+            body: requestBody,
+        });
+        response = result.response;
+        activeModel = result.model;
     }
     catch (err) {
-        console.error("[Gemini API] Network failure after retries:", err);
+        console.error("[Gemini API] Network/timeout failure across all models:", err);
         throw new AppError_1.AppError("No se pudo conectar con el servicio de IA. Intentá nuevamente en unos segundos.", 502, "GEMINI_NETWORK_ERROR");
     }
     if (!response.ok) {
         const errBody = await response.text().catch(() => "");
-        console.error(`[Gemini API] HTTP ${response.status}:`, errBody.slice(0, 500));
+        console.error(`[Gemini API] (${activeModel}) HTTP ${response.status}:`, errBody.slice(0, 500));
         if (response.status === 429) {
             throw new AppError_1.AppError("Se alcanzó temporalmente el límite gratuito de Gemini. Esperá unos segundos e intentá nuevamente.", 429, "GEMINI_RATE_LIMIT");
         }
@@ -253,7 +310,7 @@ const interpretUserMessageWithGemini = async (input) => {
             throw new AppError_1.AppError("La GEMINI_API_KEY configurada no es válida o no tiene permisos.", 502, "GEMINI_AUTH_ERROR");
         }
         if (response.status === 404) {
-            throw new AppError_1.AppError(`El modelo de Gemini '${config_1.config.geminiModel}' no está disponible. Revisá GEMINI_MODEL en el servidor.`, 502, "GEMINI_MODEL_NOT_FOUND");
+            throw new AppError_1.AppError(`El modelo de Gemini '${activeModel}' no está disponible. Revisá GEMINI_MODEL en el servidor.`, 502, "GEMINI_MODEL_NOT_FOUND");
         }
         if (response.status === 503) {
             throw new AppError_1.AppError("El servicio de Gemini está temporalmente saturado. Intentá nuevamente en unos segundos.", 503, "GEMINI_OVERLOADED");
