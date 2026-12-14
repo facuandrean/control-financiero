@@ -717,6 +717,139 @@ exports.debtService = {
             };
         });
     },
+    payDebtInstallmentsBatch: async (installmentIds, userID, data) => {
+        const uniqueIds = Array.from(new Set(installmentIds));
+        if (uniqueIds.length === 0) {
+            throw new AppError_1.AppError("Debe seleccionar al menos una cuota", 400, "EMPTY_BATCH");
+        }
+        return await db_1.db.transaction(async (tx) => {
+            const rows = await tx
+                .select({
+                installment: debts_schema_1.debtInstallments,
+                debt: debts_schema_1.debts,
+            })
+                .from(debts_schema_1.debtInstallments)
+                .innerJoin(debts_schema_1.debts, (0, drizzle_orm_1.eq)(debts_schema_1.debtInstallments.debtID, debts_schema_1.debts.id))
+                .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.inArray)(debts_schema_1.debtInstallments.id, uniqueIds), (0, drizzle_orm_1.eq)(debts_schema_1.debts.userID, userID)))
+                .orderBy((0, drizzle_orm_1.asc)(debts_schema_1.debtInstallments.dueDate), (0, drizzle_orm_1.asc)(debts_schema_1.debtInstallments.installmentNumber))
+                .all();
+            if (rows.length !== uniqueIds.length) {
+                throw new AppError_1.AppError("Una o más cuotas de deuda no fueron encontradas", 404, "DEBT_INSTALLMENT_NOT_FOUND");
+            }
+            let totalAmount = 0;
+            let totalPayableExpense = 0;
+            for (const { installment, debt } of rows) {
+                if (installment.status !== "pending") {
+                    throw new AppError_1.AppError("Una o más cuotas ya se encuentran registradas como pagadas/cobradas", 400, "INVALID_INSTALLMENT_STATUS");
+                }
+                totalAmount += installment.amount;
+                if (debt.type === "Payable") {
+                    totalPayableExpense += installment.amount;
+                }
+            }
+            // Validate optional account upfront before mutating any state
+            let account;
+            if (data.accountID) {
+                account = await tx
+                    .select()
+                    .from(accounts_schema_1.accounts)
+                    .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(accounts_schema_1.accounts.id, data.accountID), (0, drizzle_orm_1.eq)(accounts_schema_1.accounts.userID, userID)))
+                    .get();
+                if (!account) {
+                    throw new AppError_1.AppError("Cuenta bancaria no encontrada", 404, "ACCOUNT_NOT_FOUND");
+                }
+                if (account.status === "Inactive") {
+                    throw new AppError_1.AppError("No se pueden registrar pagos o cobros con una cuenta inactiva", 400, "INACTIVE_ACCOUNT");
+                }
+                if (isCreditCard(account.type, account.tag)) {
+                    throw new AppError_1.AppError("No puedes registrar el pago o cobro de cuotas de deuda utilizando una tarjeta de crédito. Selecciona una cuenta bancaria, billetera o efectivo.", 400, "CREDIT_CARD_ACCOUNT_NOT_ALLOWED");
+                }
+                if (totalPayableExpense > 0 && totalPayableExpense > (account.amount ?? 0)) {
+                    throw new AppError_1.AppError("Saldo insuficiente en la cuenta seleccionada para cubrir el total de las cuotas", 400, "INSUFFICIENT_FUNDS");
+                }
+            }
+            // Atomic status claim to prevent concurrent double-pay races
+            const claimed = await tx
+                .update(debts_schema_1.debtInstallments)
+                .set({
+                status: "paid",
+                updatedAt: (0, drizzle_orm_1.sql) `datetime('now', '-3 hours')`,
+            })
+                .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.inArray)(debts_schema_1.debtInstallments.id, uniqueIds), (0, drizzle_orm_1.eq)(debts_schema_1.debtInstallments.status, "pending")))
+                .returning({ id: debts_schema_1.debtInstallments.id });
+            if (claimed.length !== uniqueIds.length) {
+                throw new AppError_1.AppError("Una o más cuotas ya fueron registradas como pagadas/cobradas", 400, "INVALID_INSTALLMENT_STATUS");
+            }
+            const payDate = data.date || getTodayDateStr();
+            let currentAccountBalance = account ? (account.amount ?? 0) : 0;
+            const touchedDebts = new Map();
+            for (const { installment, debt } of rows) {
+                let transactionID = null;
+                if (account) {
+                    const transactionType = debt.type === "Payable" ? "Expense" : "Income";
+                    transactionID = crypto_1.default.randomUUID();
+                    const txDescription = debt.type === "Payable"
+                        ? `Pago de cuota de deuda: ${installment.description}`
+                        : `Cobro de cuota: ${installment.description}`;
+                    await tx.insert(transactions_schema_1.transactions).values({
+                        id: transactionID,
+                        userID,
+                        type: transactionType,
+                        amount: installment.amount,
+                        accountID: account.id,
+                        toAccountID: null,
+                        categoryID: null,
+                        entityID: debt.entityID,
+                        date: payDate,
+                        description: txDescription,
+                        status: "completed",
+                        createdAt: (0, drizzle_orm_1.sql) `datetime('now', '-3 hours')`,
+                        updatedAt: (0, drizzle_orm_1.sql) `datetime('now', '-3 hours')`,
+                    });
+                    currentAccountBalance =
+                        transactionType === "Expense"
+                            ? currentAccountBalance - installment.amount
+                            : currentAccountBalance + installment.amount;
+                }
+                const movementID = crypto_1.default.randomUUID();
+                await tx.insert(debts_schema_1.debtMovements).values({
+                    id: movementID,
+                    debtID: debt.id,
+                    type: "PAYMENT",
+                    amount: installment.amount,
+                    description: installment.description,
+                    date: payDate,
+                    transactionID,
+                    createdAt: (0, drizzle_orm_1.sql) `datetime('now', '-3 hours')`,
+                });
+                await tx
+                    .update(debts_schema_1.debtInstallments)
+                    .set({
+                    paymentMovementID: movementID,
+                    updatedAt: (0, drizzle_orm_1.sql) `datetime('now', '-3 hours')`,
+                })
+                    .where((0, drizzle_orm_1.eq)(debts_schema_1.debtInstallments.id, installment.id));
+                touchedDebts.set(debt.id, debt.initialAmount ?? 0);
+            }
+            if (account) {
+                await tx
+                    .update(accounts_schema_1.accounts)
+                    .set({
+                    amount: currentAccountBalance,
+                    updatedAt: (0, drizzle_orm_1.sql) `datetime('now', '-3 hours')`,
+                })
+                    .where((0, drizzle_orm_1.eq)(accounts_schema_1.accounts.id, account.id));
+            }
+            for (const [debtID, initialAmount] of touchedDebts.entries()) {
+                await recalculateDebtBalanceAndStatus(tx, debtID, initialAmount);
+            }
+            return {
+                paidCount: rows.length,
+                totalAmount,
+                installmentIds: uniqueIds,
+            };
+        });
+    },
     unpayDebtInstallment: async (installmentID, userID) => {
         return await db_1.db.transaction(async (tx) => {
             const row = await tx

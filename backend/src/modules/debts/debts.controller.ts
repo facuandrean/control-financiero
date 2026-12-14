@@ -14,6 +14,7 @@ import {
   createMovementSchema,
   createDebtPaymentSchema,
   payDebtInstallmentSchema,
+  payDebtInstallmentsBatchSchema,
 } from "./debts.validators";
 
 export const debtController = {
@@ -106,6 +107,29 @@ export const debtController = {
       const data: PayDebtInstallmentDTO = payDebtInstallmentSchema.parse(req.body);
       const result = await debtService.payDebtInstallment(installmentId, userID, data);
       return sendSuccess(res, result, "Cuota de deuda registrada con éxito", 200);
+    } catch (error) {
+      next(error);
+    }
+  },
+
+  payDebtInstallmentsBatch: async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const userID = req.user.id;
+      const parsed = payDebtInstallmentsBatchSchema.parse(req.body);
+      const result = await debtService.payDebtInstallmentsBatch(
+        parsed.installmentIds,
+        userID,
+        {
+          accountID: parsed.accountID,
+          date: parsed.date,
+        }
+      );
+      return sendSuccess(
+        res,
+        result,
+        `${result.paidCount} cuotas de deuda registradas con éxito`,
+        200
+      );
     } catch (error) {
       next(error);
     }

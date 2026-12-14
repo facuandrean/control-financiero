@@ -3,7 +3,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.createDebtPaymentSchema = exports.updateMovementSchema = exports.payDebtInstallmentSchema = exports.createMovementSchema = exports.updateDebtSchema = exports.createDebtSchema = void 0;
+exports.createDebtPaymentSchema = exports.updateMovementSchema = exports.payDebtInstallmentsBatchSchema = exports.payDebtInstallmentSchema = exports.createMovementSchema = exports.updateDebtSchema = exports.createDebtSchema = void 0;
 const zod_1 = __importDefault(require("zod"));
 const optionalUuid = zod_1.default
     .string()
@@ -70,6 +70,14 @@ exports.createMovementSchema = zod_1.default.object({
     firstDueDate: optionalDate,
 });
 exports.payDebtInstallmentSchema = zod_1.default.object({
+    accountID: optionalUuid,
+    date: optionalDate,
+});
+exports.payDebtInstallmentsBatchSchema = zod_1.default.object({
+    installmentIds: zod_1.default
+        .array(zod_1.default.string().uuid("ID de cuota inválido"))
+        .min(1, "Debe seleccionar al menos una cuota")
+        .max(100, "Máximo 100 cuotas por operación"),
     accountID: optionalUuid,
     date: optionalDate,
 });

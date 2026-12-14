@@ -3,7 +3,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.updateTransactionCategorySchema = exports.updateTransactionSchema = exports.payInstallmentSchema = exports.createTransactionSchema = void 0;
+exports.updateTransactionCategorySchema = exports.updateTransactionSchema = exports.payInstallmentsBatchSchema = exports.payInstallmentSchema = exports.createTransactionSchema = void 0;
 const zod_1 = __importDefault(require("zod"));
 const optionalUuid = zod_1.default
     .string()
@@ -31,6 +31,19 @@ exports.createTransactionSchema = zod_1.default.object({
 });
 exports.payInstallmentSchema = zod_1.default
     .object({
+    accountID: zod_1.default.string().min(1, "ID de cuenta inválido").optional(),
+    accountId: zod_1.default.string().min(1, "ID de cuenta inválido").optional(),
+})
+    .refine((data) => Boolean(data.accountID || data.accountId), {
+    message: "La cuenta de pago es obligatoria",
+    path: ["accountID"],
+});
+exports.payInstallmentsBatchSchema = zod_1.default
+    .object({
+    transactionIds: zod_1.default
+        .array(zod_1.default.string().uuid("ID de cuota inválido"))
+        .min(1, "Debe seleccionar al menos una cuota")
+        .max(100, "Máximo 100 cuotas por operación"),
     accountID: zod_1.default.string().min(1, "ID de cuenta inválido").optional(),
     accountId: zod_1.default.string().min(1, "ID de cuenta inválido").optional(),
 })

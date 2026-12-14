@@ -947,6 +947,207 @@ export const debtService = {
     });
   },
 
+  payDebtInstallmentsBatch: async (
+    installmentIds: string[],
+    userID: string,
+    data: PayDebtInstallmentDTO
+  ): Promise<{
+    paidCount: number;
+    totalAmount: number;
+    installmentIds: string[];
+  }> => {
+    const uniqueIds = Array.from(new Set(installmentIds));
+    if (uniqueIds.length === 0) {
+      throw new AppError("Debe seleccionar al menos una cuota", 400, "EMPTY_BATCH");
+    }
+
+    return await db.transaction(async (tx) => {
+      const rows = await tx
+        .select({
+          installment: debtInstallments,
+          debt: debts,
+        })
+        .from(debtInstallments)
+        .innerJoin(debts, eq(debtInstallments.debtID, debts.id))
+        .where(
+          and(
+            inArray(debtInstallments.id, uniqueIds),
+            eq(debts.userID, userID)
+          )
+        )
+        .orderBy(asc(debtInstallments.dueDate), asc(debtInstallments.installmentNumber))
+        .all();
+
+      if (rows.length !== uniqueIds.length) {
+        throw new AppError(
+          "Una o más cuotas de deuda no fueron encontradas",
+          404,
+          "DEBT_INSTALLMENT_NOT_FOUND"
+        );
+      }
+
+      let totalAmount = 0;
+      let totalPayableExpense = 0;
+
+      for (const { installment, debt } of rows) {
+        if (installment.status !== "pending") {
+          throw new AppError(
+            "Una o más cuotas ya se encuentran registradas como pagadas/cobradas",
+            400,
+            "INVALID_INSTALLMENT_STATUS"
+          );
+        }
+        totalAmount += installment.amount;
+        if (debt.type === "Payable") {
+          totalPayableExpense += installment.amount;
+        }
+      }
+
+      // Validate optional account upfront before mutating any state
+      let account: typeof accounts.$inferSelect | undefined;
+      if (data.accountID) {
+        account = await tx
+          .select()
+          .from(accounts)
+          .where(and(eq(accounts.id, data.accountID), eq(accounts.userID, userID)))
+          .get();
+
+        if (!account) {
+          throw new AppError("Cuenta bancaria no encontrada", 404, "ACCOUNT_NOT_FOUND");
+        }
+
+        if (account.status === "Inactive") {
+          throw new AppError(
+            "No se pueden registrar pagos o cobros con una cuenta inactiva",
+            400,
+            "INACTIVE_ACCOUNT"
+          );
+        }
+
+        if (isCreditCard(account.type, account.tag)) {
+          throw new AppError(
+            "No puedes registrar el pago o cobro de cuotas de deuda utilizando una tarjeta de crédito. Selecciona una cuenta bancaria, billetera o efectivo.",
+            400,
+            "CREDIT_CARD_ACCOUNT_NOT_ALLOWED"
+          );
+        }
+
+        if (totalPayableExpense > 0 && totalPayableExpense > (account.amount ?? 0)) {
+          throw new AppError(
+            "Saldo insuficiente en la cuenta seleccionada para cubrir el total de las cuotas",
+            400,
+            "INSUFFICIENT_FUNDS"
+          );
+        }
+      }
+
+      // Atomic status claim to prevent concurrent double-pay races
+      const claimed = await tx
+        .update(debtInstallments)
+        .set({
+          status: "paid",
+          updatedAt: sql`datetime('now', '-3 hours')`,
+        })
+        .where(
+          and(
+            inArray(debtInstallments.id, uniqueIds),
+            eq(debtInstallments.status, "pending")
+          )
+        )
+        .returning({ id: debtInstallments.id });
+
+      if (claimed.length !== uniqueIds.length) {
+        throw new AppError(
+          "Una o más cuotas ya fueron registradas como pagadas/cobradas",
+          400,
+          "INVALID_INSTALLMENT_STATUS"
+        );
+      }
+
+      const payDate = data.date || getTodayDateStr();
+      let currentAccountBalance = account ? (account.amount ?? 0) : 0;
+      const touchedDebts = new Map<string, number>();
+
+      for (const { installment, debt } of rows) {
+        let transactionID: string | null = null;
+
+        if (account) {
+          const transactionType: "Income" | "Expense" =
+            debt.type === "Payable" ? "Expense" : "Income";
+
+          transactionID = crypto.randomUUID();
+          const txDescription =
+            debt.type === "Payable"
+              ? `Pago de cuota de deuda: ${installment.description}`
+              : `Cobro de cuota: ${installment.description}`;
+
+          await tx.insert(transactions).values({
+            id: transactionID,
+            userID,
+            type: transactionType,
+            amount: installment.amount,
+            accountID: account.id,
+            toAccountID: null,
+            categoryID: null,
+            entityID: debt.entityID,
+            date: payDate,
+            description: txDescription,
+            status: "completed",
+            createdAt: sql`datetime('now', '-3 hours')`,
+            updatedAt: sql`datetime('now', '-3 hours')`,
+          });
+
+          currentAccountBalance =
+            transactionType === "Expense"
+              ? currentAccountBalance - installment.amount
+              : currentAccountBalance + installment.amount;
+        }
+
+        const movementID = crypto.randomUUID();
+        await tx.insert(debtMovements).values({
+          id: movementID,
+          debtID: debt.id,
+          type: "PAYMENT",
+          amount: installment.amount,
+          description: installment.description,
+          date: payDate,
+          transactionID,
+          createdAt: sql`datetime('now', '-3 hours')`,
+        });
+
+        await tx
+          .update(debtInstallments)
+          .set({
+            paymentMovementID: movementID,
+            updatedAt: sql`datetime('now', '-3 hours')`,
+          })
+          .where(eq(debtInstallments.id, installment.id));
+
+        touchedDebts.set(debt.id, debt.initialAmount ?? 0);
+      }
+
+      if (account) {
+        await tx
+          .update(accounts)
+          .set({
+            amount: currentAccountBalance,
+            updatedAt: sql`datetime('now', '-3 hours')`,
+          })
+          .where(eq(accounts.id, account.id));
+      }
+
+      for (const [debtID, initialAmount] of touchedDebts.entries()) {
+        await recalculateDebtBalanceAndStatus(tx, debtID, initialAmount);
+      }
+
+      return {
+        paidCount: rows.length,
+        totalAmount,
+        installmentIds: uniqueIds,
+      };
+    });
+  },
+
   unpayDebtInstallment: async (
     installmentID: string,
     userID: string

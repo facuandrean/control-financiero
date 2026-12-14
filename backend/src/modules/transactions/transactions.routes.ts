@@ -4,6 +4,7 @@ import { validate } from "../../core/middlewares/validate.middleware";
 import {
   createTransactionSchema,
   payInstallmentSchema,
+  payInstallmentsBatchSchema,
   updateTransactionCategorySchema,
 } from "./transactions.validators";
 import { transactionController } from "./transactions.controller";
@@ -14,6 +15,11 @@ router.use(authMiddleware);
 
 router.get("/", transactionController.getAllTransactions);
 router.get("/pending", transactionController.getPendingInstallments);
+router.post(
+  "/pay-batch",
+  validate(payInstallmentsBatchSchema),
+  transactionController.payInstallmentsBatch
+);
 router.get("/:id", transactionController.getTransactionById);
 router.post("/", validate(createTransactionSchema), transactionController.createTransaction);
 router.post("/:id/pay", validate(payInstallmentSchema), transactionController.payInstallment);

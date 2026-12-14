@@ -8,6 +8,7 @@ import {
   createMovementSchema,
   createDebtPaymentSchema,
   payDebtInstallmentSchema,
+  payDebtInstallmentsBatchSchema,
 } from "./debts.validators";
 
 const router = Router();
@@ -16,6 +17,11 @@ const router = Router();
 router.use(authMiddleware);
 
 // Rutas de Cuotas de Deuda (antes de /:id para evitar colisiones)
+router.post(
+  "/installments/pay-batch",
+  validate(payDebtInstallmentsBatchSchema),
+  debtController.payDebtInstallmentsBatch
+);
 router.post(
   "/installments/:installmentId/pay",
   validate(payDebtInstallmentSchema),

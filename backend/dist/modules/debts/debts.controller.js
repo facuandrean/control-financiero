@@ -98,6 +98,20 @@ exports.debtController = {
             next(error);
         }
     },
+    payDebtInstallmentsBatch: async (req, res, next) => {
+        try {
+            const userID = req.user.id;
+            const parsed = debts_validators_1.payDebtInstallmentsBatchSchema.parse(req.body);
+            const result = await debts_service_1.debtService.payDebtInstallmentsBatch(parsed.installmentIds, userID, {
+                accountID: parsed.accountID,
+                date: parsed.date,
+            });
+            return (0, responses_1.sendSuccess)(res, result, `${result.paidCount} cuotas de deuda registradas con éxito`, 200);
+        }
+        catch (error) {
+            next(error);
+        }
+    },
     unpayDebtInstallment: async (req, res, next) => {
         try {
             const installmentId = req.params.installmentId;

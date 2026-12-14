@@ -83,6 +83,18 @@ exports.transactionController = {
             next(error);
         }
     },
+    payInstallmentsBatch: async (req, res, next) => {
+        try {
+            const userID = req.user.id;
+            const transactionIds = req.body.transactionIds;
+            const accountId = (req.body.accountID || req.body.accountId);
+            const result = await transactions_service_1.transactionService.payInstallmentsBatch(transactionIds, accountId, userID);
+            return (0, responses_1.sendSuccess)(res, result, `${result.paidCount} cuotas pagadas exitosamente`, 200);
+        }
+        catch (error) {
+            next(error);
+        }
+    },
     unpayInstallment: async (req, res, next) => {
         try {
             const id = req.params.id;

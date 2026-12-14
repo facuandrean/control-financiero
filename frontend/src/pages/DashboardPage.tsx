@@ -36,12 +36,14 @@ import {
   useTransactions,
   type TransactionDetailData,
   type PayInstallmentTarget,
+  type PayInstallmentBatchTarget,
 } from '../modules/transactions';
 import {
   DebtForm,
   ModalPayDebtInstallment,
   useDebts,
   type PayDebtInstallmentTarget,
+  type PayDebtInstallmentBatchTarget,
 } from '../modules/debts';
 import type { CreateTransactionDTO } from '../types/transaction.types';
 import type {
@@ -121,8 +123,12 @@ export const DashboardPage = ({ section }: DashboardPageProps) => {
   // Installment payment state
   const [selectedInstallmentToPay, setSelectedInstallmentToPay] =
     useState<PayInstallmentTarget | null>(null);
+  const [selectedBatchInstallmentsToPay, setSelectedBatchInstallmentsToPay] =
+    useState<PayInstallmentBatchTarget | null>(null);
   const [selectedDebtInstallmentToPay, setSelectedDebtInstallmentToPay] =
     useState<PayDebtInstallmentTarget | null>(null);
+  const [selectedBatchDebtInstallmentsToPay, setSelectedBatchDebtInstallmentsToPay] =
+    useState<PayDebtInstallmentBatchTarget | null>(null);
 
   const loadSummary = useCallback(() => {
     fetchSummary(selectedMonth, selectedYear);
@@ -290,6 +296,7 @@ export const DashboardPage = ({ section }: DashboardPageProps) => {
   };
 
   const handleOpenPayModal = (installment: PendingInstallmentItem) => {
+    setSelectedBatchInstallmentsToPay(null);
     setSelectedInstallmentToPay({
       id: installment.id,
       description: installment.description,
@@ -301,7 +308,35 @@ export const DashboardPage = ({ section }: DashboardPageProps) => {
     openModal({ idModal: 'pay-installment-modal' });
   };
 
+  const handleOpenPayBatchModal = (cardGroup: {
+    accountID: string;
+    cardName: string;
+    bankName: string;
+    totalMonthAmount: number;
+    installments: PendingInstallmentItem[];
+  }) => {
+    setSelectedInstallmentToPay(null);
+    const displayName = cardGroup.bankName
+      ? `${cardGroup.bankName} - ${cardGroup.cardName}`
+      : cardGroup.cardName;
+    setSelectedBatchInstallmentsToPay({
+      cardName: displayName,
+      accountID: cardGroup.accountID,
+      totalAmount: cardGroup.totalMonthAmount,
+      installments: cardGroup.installments.map((inst) => ({
+        id: inst.id,
+        description: inst.description,
+        cardName: inst.cardName,
+        date: inst.date,
+        amount: inst.amount,
+        accountID: inst.accountID,
+      })),
+    });
+    openModal({ idModal: 'pay-installment-modal' });
+  };
+
   const handleOpenPayDebtInstallmentModal = (inst: PendingDebtInstallmentItem) => {
+    setSelectedBatchDebtInstallmentsToPay(null);
     setSelectedDebtInstallmentToPay({
       id: inst.id,
       debtID: inst.debtID,
@@ -310,6 +345,32 @@ export const DashboardPage = ({ section }: DashboardPageProps) => {
       description: inst.description,
       amount: inst.amount,
       dueDate: inst.dueDate,
+    });
+    openModal({ idModal: 'dashboard-pay-debt-installment-modal' });
+  };
+
+  const handleOpenPayBatchDebtModal = (debtGroup: {
+    debtID: string;
+    debtType: 'Payable' | 'Receivable';
+    entityName: string;
+    totalMonthAmount: number;
+    installments: PendingDebtInstallmentItem[];
+  }) => {
+    setSelectedDebtInstallmentToPay(null);
+    setSelectedBatchDebtInstallmentsToPay({
+      debtID: debtGroup.debtID,
+      debtType: debtGroup.debtType,
+      entityName: debtGroup.entityName,
+      totalAmount: debtGroup.totalMonthAmount,
+      installments: debtGroup.installments.map((inst) => ({
+        id: inst.id,
+        debtID: inst.debtID,
+        debtType: inst.debtType,
+        entityName: inst.entityName,
+        description: inst.description,
+        amount: inst.amount,
+        dueDate: inst.dueDate,
+      })),
     });
     openModal({ idModal: 'dashboard-pay-debt-installment-modal' });
   };
@@ -598,14 +659,25 @@ export const DashboardPage = ({ section }: DashboardPageProps) => {
                       )}
                     </div>
 
-                    <div className="dashboard-card-summary-total">
-                      <span className="dashboard-card-summary-label">
-                        Total del mes ({cardGroup.installments.length}{' '}
-                        {cardGroup.installments.length === 1 ? 'cuota' : 'cuotas'}):
-                      </span>
-                      <strong className="dashboard-card-summary-amount">
-                        {formatCurrency(cardGroup.totalMonthAmount)}
-                      </strong>
+                    <div className="dashboard-card-header-actions">
+                      <div className="dashboard-card-summary-total">
+                        <span className="dashboard-card-summary-label">
+                          Total del mes ({cardGroup.installments.length}{' '}
+                          {cardGroup.installments.length === 1 ? 'cuota' : 'cuotas'}):
+                        </span>
+                        <strong className="dashboard-card-summary-amount">
+                          {formatCurrency(cardGroup.totalMonthAmount)}
+                        </strong>
+                      </div>
+                      {cardGroup.installments.length > 1 && (
+                        <button
+                          type="button"
+                          className="btn-pay-all-installments"
+                          onClick={() => handleOpenPayBatchModal(cardGroup)}
+                        >
+                          Pagar todo
+                        </button>
+                      )}
                     </div>
                   </div>
 
@@ -695,19 +767,34 @@ export const DashboardPage = ({ section }: DashboardPageProps) => {
                         </div>
                       </div>
 
-                      <div
-                        className={`dashboard-card-summary-total ${
-                          isReceivable ? 'is-receivable-summary' : 'is-payable-debt-summary'
-                        }`}
-                      >
-                        <span className="dashboard-card-summary-label">
-                          {isReceivable ? 'Total a cobrar' : 'Total a pagar'} (
-                          {debtGroup.installments.length}{' '}
-                          {debtGroup.installments.length === 1 ? 'cuota' : 'cuotas'}):
-                        </span>
-                        <strong className="dashboard-card-summary-amount">
-                          {formatCurrency(debtGroup.totalMonthAmount)}
-                        </strong>
+                      <div className="dashboard-card-header-actions">
+                        <div
+                          className={`dashboard-card-summary-total ${
+                            isReceivable ? 'is-receivable-summary' : 'is-payable-debt-summary'
+                          }`}
+                        >
+                          <span className="dashboard-card-summary-label">
+                            {isReceivable ? 'Total a cobrar' : 'Total a pagar'} (
+                            {debtGroup.installments.length}{' '}
+                            {debtGroup.installments.length === 1 ? 'cuota' : 'cuotas'}):
+                          </span>
+                          <strong className="dashboard-card-summary-amount">
+                            {formatCurrency(debtGroup.totalMonthAmount)}
+                          </strong>
+                        </div>
+                        {debtGroup.installments.length > 1 && (
+                          <button
+                            type="button"
+                            className={`btn-pay-all-installments ${
+                              isReceivable
+                                ? 'is-receivable-batch-btn'
+                                : 'is-payable-debt-batch-btn'
+                            }`}
+                            onClick={() => handleOpenPayBatchDebtModal(debtGroup)}
+                          >
+                            {isReceivable ? 'Cobrar todo' : 'Pagar todo'}
+                          </button>
+                        )}
                       </div>
                     </div>
 
@@ -1294,12 +1381,16 @@ export const DashboardPage = ({ section }: DashboardPageProps) => {
         id="pay-installment-modal"
         formId="pay-installment-form"
         installment={selectedInstallmentToPay}
+        batch={selectedBatchInstallmentsToPay}
         accounts={accounts}
         onSuccess={async () => {
           await fetchSummary(selectedMonth, selectedYear);
           await fetchAccounts();
         }}
-        onHidden={() => setSelectedInstallmentToPay(null)}
+        onHidden={() => {
+          setSelectedInstallmentToPay(null);
+          setSelectedBatchInstallmentsToPay(null);
+        }}
       />
 
       {/* MODAL PAGO / COBRO DE CUOTA DE DEUDA */}
@@ -1307,13 +1398,17 @@ export const DashboardPage = ({ section }: DashboardPageProps) => {
         id="dashboard-pay-debt-installment-modal"
         formId="dashboard-pay-debt-installment-form"
         installment={selectedDebtInstallmentToPay}
+        batch={selectedBatchDebtInstallmentsToPay}
         accounts={accounts}
         onSuccess={async () => {
           await fetchSummary(selectedMonth, selectedYear);
           await fetchAccounts();
           await fetchDebts();
         }}
-        onHidden={() => setSelectedDebtInstallmentToPay(null)}
+        onHidden={() => {
+          setSelectedDebtInstallmentToPay(null);
+          setSelectedBatchDebtInstallmentsToPay(null);
+        }}
       />
 
       {/* MODAL DETALLES DE TRANSACCIÓN */}
@@ -1323,6 +1418,7 @@ export const DashboardPage = ({ section }: DashboardPageProps) => {
         onClose={() => setSelectedTxDetails(null)}
         onPay={(tx) => {
           const txAny = tx as any;
+          setSelectedBatchInstallmentsToPay(null);
           setSelectedInstallmentToPay({
             id: tx.id,
             description: tx.description || 'Cuota pendiente',

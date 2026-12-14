@@ -74,6 +74,15 @@ export const payDebtInstallmentSchema = z.object({
   date: optionalDate,
 });
 
+export const payDebtInstallmentsBatchSchema = z.object({
+  installmentIds: z
+    .array(z.string().uuid("ID de cuota inválido"))
+    .min(1, "Debe seleccionar al menos una cuota")
+    .max(100, "Máximo 100 cuotas por operación"),
+  accountID: optionalUuid,
+  date: optionalDate,
+});
+
 export const updateMovementSchema = z.object({
   description: z.string().min(1, "La descripción no puede estar vacía").max(255, "Máximo 255 caracteres").optional(),
   date: z

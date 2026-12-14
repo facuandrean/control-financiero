@@ -9,6 +9,7 @@ const router = (0, express_1.Router)();
 router.use(auth_middleware_1.authMiddleware);
 router.get("/", transactions_controller_1.transactionController.getAllTransactions);
 router.get("/pending", transactions_controller_1.transactionController.getPendingInstallments);
+router.post("/pay-batch", (0, validate_middleware_1.validate)(transactions_validators_1.payInstallmentsBatchSchema), transactions_controller_1.transactionController.payInstallmentsBatch);
 router.get("/:id", transactions_controller_1.transactionController.getTransactionById);
 router.post("/", (0, validate_middleware_1.validate)(transactions_validators_1.createTransactionSchema), transactions_controller_1.transactionController.createTransaction);
 router.post("/:id/pay", (0, validate_middleware_1.validate)(transactions_validators_1.payInstallmentSchema), transactions_controller_1.transactionController.payInstallment);

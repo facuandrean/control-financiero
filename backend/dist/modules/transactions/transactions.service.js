@@ -1027,6 +1027,102 @@ exports.transactionService = {
             };
         });
     },
+    payInstallmentsBatch: async (transactionIds, accountId, userId) => {
+        const uniqueIds = Array.from(new Set(transactionIds));
+        if (uniqueIds.length === 0) {
+            throw new AppError_1.AppError("Debe seleccionar al menos una cuota", 400, "EMPTY_BATCH");
+        }
+        return await db_1.db.transaction(async (tx) => {
+            // 1. Load and verify ownership + pending status for every installment in the batch
+            const rows = await tx
+                .select()
+                .from(transactions_schema_1.transactions)
+                .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.inArray)(transactions_schema_1.transactions.id, uniqueIds), (0, drizzle_orm_1.eq)(transactions_schema_1.transactions.userID, userId)))
+                .all();
+            if (rows.length !== uniqueIds.length) {
+                throw new AppError_1.AppError("Una o más cuotas no fueron encontradas", 404, "TRANSACTION_NOT_FOUND");
+            }
+            for (const inst of rows) {
+                if (inst.status !== "pending") {
+                    throw new AppError_1.AppError("Una o más cuotas ya no se encuentran pendientes de pago", 400, "INVALID_INSTALLMENT_STATUS");
+                }
+            }
+            // 2. Validate paying account existence, status, type, and total funds upfront
+            const payingAccount = await tx
+                .select()
+                .from(accounts_schema_1.accounts)
+                .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(accounts_schema_1.accounts.id, accountId), (0, drizzle_orm_1.eq)(accounts_schema_1.accounts.userID, userId)))
+                .get();
+            if (!payingAccount) {
+                throw new AppError_1.AppError("Cuenta de pago no encontrada", 404, "ACCOUNT_NOT_FOUND");
+            }
+            if (payingAccount.status !== "Active") {
+                throw new AppError_1.AppError("No se pueden registrar pagos con una cuenta inactiva", 400, "INACTIVE_ACCOUNT");
+            }
+            if (isCreditCard(payingAccount.type, payingAccount.tag)) {
+                throw new AppError_1.AppError("No puedes pagar cuotas utilizando una tarjeta de crédito. Selecciona una cuenta bancaria, billetera o efectivo.", 400, "CREDIT_CARD_PAYING_ACCOUNT_NOT_ALLOWED");
+            }
+            let totalAmount = 0;
+            const totalsByCard = new Map();
+            for (const inst of rows) {
+                if (inst.accountID === payingAccount.id) {
+                    throw new AppError_1.AppError("No puedes pagar las cuotas utilizando la misma tarjeta de crédito", 400, "SAME_ACCOUNT_PAYMENT");
+                }
+                totalAmount += inst.amount;
+                totalsByCard.set(inst.accountID, (totalsByCard.get(inst.accountID) ?? 0) + inst.amount);
+            }
+            if ((payingAccount.amount ?? 0) < totalAmount) {
+                throw new AppError_1.AppError("Saldo insuficiente en la cuenta de pago para cubrir el total de las cuotas", 400, "INSUFFICIENT_FUNDS");
+            }
+            // 3. Verify all associated credit card accounts exist and belong to the user
+            const ccAccountIds = Array.from(totalsByCard.keys());
+            const ccAccounts = await tx
+                .select()
+                .from(accounts_schema_1.accounts)
+                .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.inArray)(accounts_schema_1.accounts.id, ccAccountIds), (0, drizzle_orm_1.eq)(accounts_schema_1.accounts.userID, userId)))
+                .all();
+            if (ccAccounts.length !== ccAccountIds.length) {
+                throw new AppError_1.AppError("Tarjeta de crédito asociada a las cuotas no encontrada", 404, "ACCOUNT_NOT_FOUND");
+            }
+            // 4. Atomic claim: transition every installment from pending -> paid in one statement
+            const claimed = await tx
+                .update(transactions_schema_1.transactions)
+                .set({
+                status: "paid",
+                payingAccountID: payingAccount.id,
+                updatedAt: (0, drizzle_orm_1.sql) `datetime('now', '-3 hours')`,
+            })
+                .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.inArray)(transactions_schema_1.transactions.id, uniqueIds), (0, drizzle_orm_1.eq)(transactions_schema_1.transactions.userID, userId), (0, drizzle_orm_1.eq)(transactions_schema_1.transactions.status, "pending")))
+                .returning({ id: transactions_schema_1.transactions.id });
+            if (claimed.length !== uniqueIds.length) {
+                throw new AppError_1.AppError("Una o más cuotas ya fueron pagadas en otro proceso", 400, "INVALID_INSTALLMENT_STATUS");
+            }
+            // 5. Deduct total amount from paying account
+            await tx
+                .update(accounts_schema_1.accounts)
+                .set({
+                amount: (payingAccount.amount ?? 0) - totalAmount,
+                updatedAt: (0, drizzle_orm_1.sql) `datetime('now', '-3 hours')`,
+            })
+                .where((0, drizzle_orm_1.eq)(accounts_schema_1.accounts.id, payingAccount.id));
+            // 6. Deduct each card's total from its credit card balance
+            for (const ccAcc of ccAccounts) {
+                const cardTotal = totalsByCard.get(ccAcc.id) ?? 0;
+                await tx
+                    .update(accounts_schema_1.accounts)
+                    .set({
+                    amount: (ccAcc.amount ?? 0) - cardTotal,
+                    updatedAt: (0, drizzle_orm_1.sql) `datetime('now', '-3 hours')`,
+                })
+                    .where((0, drizzle_orm_1.eq)(accounts_schema_1.accounts.id, ccAcc.id));
+            }
+            return {
+                paidCount: claimed.length,
+                totalAmount,
+                transactionIds: uniqueIds,
+            };
+        });
+    },
     unpayInstallment: async (transactionId, userId) => {
         return await db_1.db.transaction(async (tx) => {
             // 1. Busca la transacción por transactionId y userId. Valida que exista y que su estado sea estrictamente status === 'paid'.

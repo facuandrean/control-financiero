@@ -132,6 +132,33 @@ export const transactionController = {
     }
   },
 
+  payInstallmentsBatch: async (
+    req: Request,
+    res: Response,
+    next: NextFunction
+  ) => {
+    try {
+      const userID = req.user.id;
+      const transactionIds = req.body.transactionIds as string[];
+      const accountId = (req.body.accountID || req.body.accountId) as string;
+
+      const result = await transactionService.payInstallmentsBatch(
+        transactionIds,
+        accountId,
+        userID
+      );
+
+      return sendSuccess(
+        res,
+        result,
+        `${result.paidCount} cuotas pagadas exitosamente`,
+        200
+      );
+    } catch (error) {
+      next(error);
+    }
+  },
+
   unpayInstallment: async (
     req: Request,
     res: Response,

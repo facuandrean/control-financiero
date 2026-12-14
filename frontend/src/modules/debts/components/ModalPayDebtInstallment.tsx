@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { isAxiosError } from 'axios';
 import { ModalPost } from '../../../components/layout/modal/ModalPost';
 import { Loading, MessageError, MessageSuccess } from '../../../components/ui';
 import { useClear } from '../../../hooks/useClear';
@@ -19,10 +20,19 @@ export interface PayDebtInstallmentTarget {
   dueDate: string;
 }
 
+export interface PayDebtInstallmentBatchTarget {
+  debtID: string;
+  debtType: DebtType;
+  entityName: string;
+  installments: PayDebtInstallmentTarget[];
+  totalAmount: number;
+}
+
 interface ModalPayDebtInstallmentProps {
   id: string;
   formId?: string;
   installment: PayDebtInstallmentTarget | null;
+  batch?: PayDebtInstallmentBatchTarget | null;
   accounts: Account[];
   onSuccess: () => Promise<void> | void;
   onHidden?: () => void;
@@ -62,6 +72,7 @@ export const ModalPayDebtInstallment = ({
   id,
   formId = `${id}-form`,
   installment,
+  batch = null,
   accounts,
   onSuccess,
   onHidden,
@@ -99,11 +110,15 @@ export const ModalPayDebtInstallment = ({
       );
   }, [accounts]);
 
-  const installmentId = installment?.id ?? null;
+  const isBatchMode = Boolean(batch && batch.installments.length > 0);
+  const hasTarget = isBatchMode || Boolean(installment);
+  const targetKey = isBatchMode
+    ? `batch:${batch!.installments.map((item) => item.id).join(',')}`
+    : installment?.id ?? null;
   const userChangedAccountRef = useRef(false);
 
   useEffect(() => {
-    if (installmentId) {
+    if (targetKey) {
       clearCloseTimer();
       setError(null);
       setSuccess(null);
@@ -112,12 +127,12 @@ export const ModalPayDebtInstallment = ({
       userChangedAccountRef.current = false;
       setAccountId('');
     }
-  }, [installmentId, clearCloseTimer]);
+  }, [targetKey, clearCloseTimer]);
 
   // Pre-select the first asset account even if accounts finish loading after modal opens,
   // without overriding an explicit manual choice (including "Ninguna").
   useEffect(() => {
-    if (!installmentId) return;
+    if (!targetKey) return;
     setAccountId((prev) => {
       if (prev && eligibleAccounts.some((acc) => acc.id === prev)) {
         return prev;
@@ -130,27 +145,41 @@ export const ModalPayDebtInstallment = ({
       }
       return prev;
     });
-  }, [installmentId, eligibleAccounts]);
+  }, [targetKey, eligibleAccounts]);
 
-  const isReceivable = installment?.debtType === 'Receivable';
+  const isReceivable =
+    (isBatchMode ? batch?.debtType : installment?.debtType) === 'Receivable';
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (loading || isSuccessClosing || !installment) return;
+    if (loading || isSuccessClosing || !hasTarget) return;
 
     setLoading(true);
     setError(null);
     setSuccess(null);
     try {
-      await api.post(`/debts/installments/${installment.id}/pay`, {
-        accountID: accountId || null,
-        date: payDate || getLocalDateString(),
-      });
-      setSuccess(
-        isReceivable
-          ? '¡Cobro de cuota registrado correctamente!'
-          : '¡Cuota de deuda pagada correctamente!'
-      );
+      if (isBatchMode && batch) {
+        await api.post('/debts/installments/pay-batch', {
+          installmentIds: batch.installments.map((item) => item.id),
+          accountID: accountId || null,
+          date: payDate || getLocalDateString(),
+        });
+        setSuccess(
+          isReceivable
+            ? `¡${batch.installments.length} cobros de cuotas registrados correctamente!`
+            : `¡${batch.installments.length} cuotas de deuda pagadas correctamente!`
+        );
+      } else if (installment) {
+        await api.post(`/debts/installments/${installment.id}/pay`, {
+          accountID: accountId || null,
+          date: payDate || getLocalDateString(),
+        });
+        setSuccess(
+          isReceivable
+            ? '¡Cobro de cuota registrado correctamente!'
+            : '¡Cuota de deuda pagada correctamente!'
+        );
+      }
       setIsSuccessClosing(true);
       try {
         await onSuccess();
@@ -162,13 +191,17 @@ export const ModalPayDebtInstallment = ({
         closeTimerRef.current = null;
         closeModal({ idModal: id });
       }, 1000);
-    } catch (err: any) {
+    } catch (err: unknown) {
       setSuccess(null);
       const msg =
-        err.response?.data?.message ||
-        (isReceivable
-          ? 'Error al registrar el cobro de la cuota'
-          : 'Error al registrar el pago de la cuota');
+        (isAxiosError(err) ? err.response?.data?.message : undefined) ||
+        (isBatchMode
+          ? isReceivable
+            ? 'Error al registrar el cobro total de las cuotas'
+            : 'Error al registrar el pago total de las cuotas'
+          : isReceivable
+            ? 'Error al registrar el cobro de la cuota'
+            : 'Error al registrar el pago de la cuota');
       setError(msg);
       setIsSuccessClosing(false);
     } finally {
@@ -178,7 +211,15 @@ export const ModalPayDebtInstallment = ({
 
   return (
     <ModalPost
-      title={isReceivable ? 'Registrar Cobro de Cuota' : 'Pagar Cuota de Deuda'}
+      title={
+        isBatchMode
+          ? isReceivable
+            ? 'Cobrar Todas las Cuotas'
+            : 'Pagar Todas las Cuotas'
+          : isReceivable
+            ? 'Registrar Cobro de Cuota'
+            : 'Pagar Cuota de Deuda'
+      }
       id={id}
       formId={formId}
       loading={loading || isSuccessClosing}
@@ -194,43 +235,88 @@ export const ModalPayDebtInstallment = ({
         onHidden?.();
       }}
       buttonSubmit={{
-        label: isReceivable ? 'Confirmar cobro' : 'Confirmar pago',
+        label: isBatchMode
+          ? isReceivable
+            ? 'Confirmar cobro total'
+            : 'Confirmar pago total'
+          : isReceivable
+            ? 'Confirmar cobro'
+            : 'Confirmar pago',
         labelLoading: 'Registrando...',
         className: 'btn-submit-post',
         disabled: loading || isSuccessClosing,
         onClick: () => {},
       }}
     >
-      {installment && (
+      {hasTarget && (
         <form id={formId} onSubmit={handleSubmit}>
           <div className="pay-installment-summary-card">
-            <div className="pay-summary-row">
-              <span className="pay-summary-label">Concepto</span>
-              <span
-                className="pay-summary-value text-dark fw-bold"
-                title={installment.description}
-              >
-                {installment.description}
-              </span>
-            </div>
-            <div className="pay-summary-row">
-              <span className="pay-summary-label">
-                {isReceivable ? 'Persona que te paga' : 'Persona a pagar'}
-              </span>
-              <span className="pay-summary-value">{installment.entityName}</span>
-            </div>
-            <div className="pay-summary-row">
-              <span className="pay-summary-label">Fecha estimada</span>
-              <span className="pay-summary-value">
-                {formatDate(installment.dueDate)}
-              </span>
-            </div>
-            <div className="pay-summary-row pay-summary-total">
-              <span className="pay-summary-label">Monto de la cuota</span>
-              <span className="pay-summary-amount">
-                {formatCurrency(installment.amount)}
-              </span>
-            </div>
+            {isBatchMode && batch ? (
+              <>
+                <div className="pay-summary-row">
+                  <span className="pay-summary-label">
+                    {isReceivable ? 'Persona que te paga' : 'Persona a pagar'}
+                  </span>
+                  <span className="pay-summary-value text-dark fw-bold" title={batch.entityName}>
+                    {batch.entityName}
+                  </span>
+                </div>
+                <div className="pay-summary-row">
+                  <span className="pay-summary-label">Cuotas incluidas</span>
+                  <span className="pay-summary-value">{batch.installments.length} cuotas</span>
+                </div>
+                <div className="pay-batch-items-list" aria-label="Detalle de cuotas incluidas">
+                  {batch.installments.map((item) => (
+                    <div key={item.id} className="pay-batch-item-row">
+                      <span className="pay-batch-item-desc" title={item.description}>
+                        {item.description}
+                      </span>
+                      <span className="pay-batch-item-amount">
+                        {formatCurrency(item.amount)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+                <div className="pay-summary-row pay-summary-total">
+                  <span className="pay-summary-label">
+                    {isReceivable ? 'Total a cobrar' : 'Total a pagar'}
+                  </span>
+                  <span className="pay-summary-amount">
+                    {formatCurrency(batch.totalAmount)}
+                  </span>
+                </div>
+              </>
+            ) : installment ? (
+              <>
+                <div className="pay-summary-row">
+                  <span className="pay-summary-label">Concepto</span>
+                  <span
+                    className="pay-summary-value text-dark fw-bold"
+                    title={installment.description}
+                  >
+                    {installment.description}
+                  </span>
+                </div>
+                <div className="pay-summary-row">
+                  <span className="pay-summary-label">
+                    {isReceivable ? 'Persona que te paga' : 'Persona a pagar'}
+                  </span>
+                  <span className="pay-summary-value">{installment.entityName}</span>
+                </div>
+                <div className="pay-summary-row">
+                  <span className="pay-summary-label">Fecha estimada</span>
+                  <span className="pay-summary-value">
+                    {formatDate(installment.dueDate)}
+                  </span>
+                </div>
+                <div className="pay-summary-row pay-summary-total">
+                  <span className="pay-summary-label">Monto de la cuota</span>
+                  <span className="pay-summary-amount">
+                    {formatCurrency(installment.amount)}
+                  </span>
+                </div>
+              </>
+            ) : null}
           </div>
 
           <div className="mt-3">

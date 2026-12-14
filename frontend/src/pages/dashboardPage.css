@@ -1425,3 +1425,46 @@
 .btn-pay-installment.is-receivable-btn:hover {
   background: #bbf7d0;
 }
+
+.dashboard-card-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  flex-wrap: wrap;
+}
+
+.btn-pay-all-installments {
+  background: #d97706;
+  color: #ffffff;
+  border: 1px solid #b45309;
+  border-radius: 0.6rem;
+  padding: 0.45rem 0.95rem;
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.2s ease, transform 0.15s ease;
+  white-space: nowrap;
+}
+
+.btn-pay-all-installments:hover {
+  background: #b45309;
+  transform: translateY(-1px);
+}
+
+.btn-pay-all-installments.is-payable-debt-batch-btn {
+  background: #6d28d9;
+  border-color: #5b21b6;
+}
+
+.btn-pay-all-installments.is-payable-debt-batch-btn:hover {
+  background: #5b21b6;
+}
+
+.btn-pay-all-installments.is-receivable-batch-btn {
+  background: #15803d;
+  border-color: #166534;
+}
+
+.btn-pay-all-installments.is-receivable-batch-btn:hover {
+  background: #166534;
+}

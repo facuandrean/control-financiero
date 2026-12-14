@@ -36,6 +36,20 @@ export const payInstallmentSchema = z
     path: ["accountID"],
   });
 
+export const payInstallmentsBatchSchema = z
+  .object({
+    transactionIds: z
+      .array(z.string().uuid("ID de cuota inválido"))
+      .min(1, "Debe seleccionar al menos una cuota")
+      .max(100, "Máximo 100 cuotas por operación"),
+    accountID: z.string().min(1, "ID de cuenta inválido").optional(),
+    accountId: z.string().min(1, "ID de cuenta inválido").optional(),
+  })
+  .refine((data) => Boolean(data.accountID || data.accountId), {
+    message: "La cuenta de pago es obligatoria",
+    path: ["accountID"],
+  });
+
 export const updateTransactionSchema = z.object({
   type: z.enum(["Income", "Expense", "Transfer"]).optional(),
   amount: z
