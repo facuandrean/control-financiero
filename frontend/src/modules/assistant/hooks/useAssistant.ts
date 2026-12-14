@@ -1,4 +1,5 @@
 import { useCallback, useRef, useState } from 'react';
+import { isAxiosError } from 'axios';
 import { api } from '../../../api/axios';
 import { useClear } from '../../../hooks/useClear';
 
@@ -86,21 +87,21 @@ export const useAssistant = () => {
     async (
       userMessage: AssistantChatMessage,
       payload: { text?: string; audioBase64?: string; audioMimeType?: string }
-    ) => {
-      if (interpretingRef.current || confirmingRef.current) return;
+    ): Promise<boolean> => {
+      if (interpretingRef.current || confirmingRef.current) return false;
       interpretingRef.current = true;
       setIsInterpreting(true);
       setError(null);
 
-      const nextMessages = [...messages, userMessage];
-      setMessages(nextMessages);
+      const historySnapshot = buildHistoryPayload(messages);
+      setMessages((prev) => [...prev, userMessage]);
 
       try {
         const response = await api.post('/assistant/interpret', {
           ...payload,
           currentDraft:
             pendingActions.length > 0 ? { actions: pendingActions } : null,
-          history: buildHistoryPayload(messages),
+          history: historySnapshot,
         });
 
         const data = response.data?.data ?? response.data;
@@ -135,11 +136,15 @@ export const useAssistant = () => {
             transcript,
           },
         ]);
-      } catch (err: any) {
+        return true;
+      } catch (err: unknown) {
+        // Remove the failed optimistic user message so consecutive user turns never pollute history
+        setMessages((prev) => prev.filter((m) => m.id !== userMessage.id));
         const msg =
-          err.response?.data?.message ||
+          (isAxiosError(err) ? err.response?.data?.message : undefined) ||
           'No se pudo procesar tu solicitud con el asistente IA';
         setError(msg);
+        return false;
       } finally {
         interpretingRef.current = false;
         setIsInterpreting(false);
@@ -149,10 +154,10 @@ export const useAssistant = () => {
   );
 
   const sendText = useCallback(
-    async (rawText: string) => {
+    async (rawText: string): Promise<boolean> => {
       const trimmed = rawText.trim();
-      if (!trimmed) return;
-      await sendInterpretRequest(
+      if (!trimmed) return false;
+      return sendInterpretRequest(
         {
           id: makeMsgId(),
           role: 'user',
@@ -165,10 +170,10 @@ export const useAssistant = () => {
   );
 
   const sendAudio = useCallback(
-    async (blob: Blob, mimeType: string, durationSec: number) => {
+    async (blob: Blob, mimeType: string, durationSec: number): Promise<boolean> => {
       try {
         const audioBase64 = await blobToBase64(blob);
-        await sendInterpretRequest(
+        return await sendInterpretRequest(
           {
             id: makeMsgId(),
             role: 'user',
@@ -177,8 +182,10 @@ export const useAssistant = () => {
           },
           { audioBase64, audioMimeType: mimeType }
         );
-      } catch (err: any) {
-        setError(err?.message || 'No se pudo enviar el audio');
+      } catch (err: unknown) {
+        const msg = err instanceof Error ? err.message : undefined;
+        setError(msg || 'No se pudo enviar el audio');
+        return false;
       }
     },
     [sendInterpretRequest]
@@ -252,9 +259,10 @@ export const useAssistant = () => {
           },
         ]);
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       setError(
-        err.response?.data?.message || 'Error al confirmar las operaciones'
+        (isAxiosError(err) ? err.response?.data?.message : undefined) ||
+          'Error al confirmar las operaciones'
       );
     } finally {
       confirmingRef.current = false;

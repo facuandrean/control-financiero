@@ -3,7 +3,7 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.interpretUserMessageWithGemini = exports.enrichCreditCardActions = void 0;
+exports.interpretUserMessageWithGemini = exports.fetchGeminiWithRetry = exports.normalizeGeminiContents = exports.enrichCreditCardActions = void 0;
 const zod_1 = __importDefault(require("zod"));
 const config_1 = require("../../config");
 const AppError_1 = require("../../core/utils/AppError");
@@ -130,18 +130,84 @@ const enrichCreditCardActions = (actions, catalog, previousDraft = null) => {
     });
 };
 exports.enrichCreditCardActions = enrichCreditCardActions;
+const RETRYABLE_GEMINI_STATUSES = new Set([500, 502, 503, 504]);
+const DEFAULT_GEMINI_RETRY_DELAYS_MS = [700, 1500];
+const waitMs = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+/**
+ * Normalizes chat history + current user turn into valid Gemini `contents`:
+ * - Strips empty/whitespace turns.
+ * - Drops leading `model` turns so the conversation starts with `user`.
+ * - Merges consecutive turns of the same role to avoid HTTP 400 role-alternation errors.
+ */
+const normalizeGeminiContents = (history, userParts) => {
+    const normalized = [];
+    for (const turn of history.slice(-6)) {
+        const cleanText = typeof turn.text === "string" ? turn.text.trim() : "";
+        if (!cleanText)
+            continue;
+        const role = turn.role === "assistant" ? "model" : "user";
+        if (normalized.length === 0 && role === "model") {
+            continue;
+        }
+        const prev = normalized[normalized.length - 1];
+        if (prev && prev.role === role) {
+            prev.parts.push({ text: cleanText });
+        }
+        else {
+            normalized.push({ role, parts: [{ text: cleanText }] });
+        }
+    }
+    if (userParts.length > 0) {
+        const prev = normalized[normalized.length - 1];
+        if (prev && prev.role === "user") {
+            prev.parts.push(...userParts);
+        }
+        else {
+            normalized.push({ role: "user", parts: [...userParts] });
+        }
+    }
+    return normalized;
+};
+exports.normalizeGeminiContents = normalizeGeminiContents;
+/**
+ * Calls the Gemini REST endpoint with bounded retries on transient 5xx / network errors.
+ * Never retries 4xx client/quota errors so feedback stays immediate.
+ */
+const fetchGeminiWithRetry = async (endpoint, body, opts) => {
+    const fetchImpl = opts?.fetchImpl ?? fetch;
+    const retryDelays = opts?.retryDelaysMs ?? DEFAULT_GEMINI_RETRY_DELAYS_MS;
+    let lastNetworkError = null;
+    for (let attempt = 0; attempt <= retryDelays.length; attempt += 1) {
+        try {
+            const response = await fetchImpl(endpoint, {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body,
+            });
+            if (response.ok ||
+                !RETRYABLE_GEMINI_STATUSES.has(response.status) ||
+                attempt === retryDelays.length) {
+                return response;
+            }
+            console.warn(`[Gemini API] Transient HTTP ${response.status} on attempt ${attempt + 1}; retrying in ${retryDelays[attempt]}ms`);
+        }
+        catch (err) {
+            lastNetworkError = err;
+            if (attempt === retryDelays.length) {
+                throw err;
+            }
+            console.warn(`[Gemini API] Network error on attempt ${attempt + 1}; retrying in ${retryDelays[attempt]}ms`);
+        }
+        await waitMs(retryDelays[attempt]);
+    }
+    throw lastNetworkError ?? new Error("Gemini request failed after retries");
+};
+exports.fetchGeminiWithRetry = fetchGeminiWithRetry;
 const interpretUserMessageWithGemini = async (input) => {
     if (!config_1.config.geminiApiKey) {
         throw new Error("GEMINI_API_KEY no está configurada en el servidor");
     }
     const systemInstruction = buildSystemPrompt(input.catalog, input.currentDraft);
-    const contents = [];
-    for (const turn of input.history.slice(-6)) {
-        contents.push({
-            role: turn.role === "assistant" ? "model" : "user",
-            parts: [{ text: turn.text }],
-        });
-    }
     const userParts = [];
     if (input.audio) {
         userParts.push({
@@ -157,22 +223,26 @@ const interpretUserMessageWithGemini = async (input) => {
     else if (input.text) {
         userParts.push({ text: input.text });
     }
-    contents.push({ role: "user", parts: userParts });
+    const contents = (0, exports.normalizeGeminiContents)(input.history, userParts);
     const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(config_1.config.geminiModel)}:generateContent?key=${encodeURIComponent(config_1.config.geminiApiKey)}`;
-    const response = await fetch(endpoint, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-            systemInstruction: {
-                parts: [{ text: systemInstruction }],
-            },
-            contents,
-            generationConfig: {
-                temperature: 0.1,
-                responseMimeType: "application/json",
-            },
-        }),
+    const requestBody = JSON.stringify({
+        systemInstruction: {
+            parts: [{ text: systemInstruction }],
+        },
+        contents,
+        generationConfig: {
+            temperature: 0.1,
+            responseMimeType: "application/json",
+        },
     });
+    let response;
+    try {
+        response = await (0, exports.fetchGeminiWithRetry)(endpoint, requestBody);
+    }
+    catch (err) {
+        console.error("[Gemini API] Network failure after retries:", err);
+        throw new AppError_1.AppError("No se pudo conectar con el servicio de IA. Intentá nuevamente en unos segundos.", 502, "GEMINI_NETWORK_ERROR");
+    }
     if (!response.ok) {
         const errBody = await response.text().catch(() => "");
         console.error(`[Gemini API] HTTP ${response.status}:`, errBody.slice(0, 500));
@@ -184,6 +254,12 @@ const interpretUserMessageWithGemini = async (input) => {
         }
         if (response.status === 404) {
             throw new AppError_1.AppError(`El modelo de Gemini '${config_1.config.geminiModel}' no está disponible. Revisá GEMINI_MODEL en el servidor.`, 502, "GEMINI_MODEL_NOT_FOUND");
+        }
+        if (response.status === 503) {
+            throw new AppError_1.AppError("El servicio de Gemini está temporalmente saturado. Intentá nuevamente en unos segundos.", 503, "GEMINI_OVERLOADED");
+        }
+        if (response.status === 400) {
+            throw new AppError_1.AppError("La solicitud enviada al asistente no pudo procesarse. Probá limpiando el chat o reformulando el mensaje.", 400, "GEMINI_BAD_REQUEST");
         }
         throw new AppError_1.AppError("El servicio de IA no respondió correctamente. Intentá nuevamente en unos segundos.", 502, "GEMINI_UPSTREAM_ERROR");
     }

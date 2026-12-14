@@ -79,7 +79,10 @@ export const AssistantWidget = () => {
     if (isBusy || isRecording || !inputText.trim()) return;
     const textToSend = inputText;
     setInputText('');
-    await sendText(textToSend);
+    const ok = await sendText(textToSend);
+    if (!ok) {
+      setInputText((prev) => prev || textToSend);
+    }
   };
 
   const handleSendRecordedAudio = async () => {
