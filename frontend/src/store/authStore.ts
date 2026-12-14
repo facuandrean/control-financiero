@@ -2,6 +2,7 @@ import { isAxiosError } from 'axios';
 import { create } from 'zustand';
 import { persist } from 'zustand/middleware';
 import { api, setOnAuthFailure } from '../api/axios';
+import { useAccountsStore } from './accountsStore';
 
 interface User {
   id: string;
@@ -27,6 +28,9 @@ export const useAuthStore = create<AuthState>()(
       isCheckingAuth: false,
 
       setUser: (user: User | null) => {
+        if (!user) {
+          useAccountsStore.getState().clearAccounts();
+        }
         set({ user, isAuthenticated: !!user, isCheckingAuth: false });
       },
 
@@ -41,6 +45,7 @@ export const useAuthStore = create<AuthState>()(
           // Solo cerrar sesión ante rechazo explícito 401/403 (ya tras intentar refresh en Axios).
           // Errores de red o 5xx transitorios (ej. cold start) no deben expulsar al usuario.
           if (status === 401 || status === 403) {
+            useAccountsStore.getState().clearAccounts();
             set({ user: null, isAuthenticated: false, isCheckingAuth: false });
           } else {
             set({ isCheckingAuth: false });
@@ -54,6 +59,7 @@ export const useAuthStore = create<AuthState>()(
         } catch (error) {
           console.error("Error al cerrar sesión en servidor", error);
         } finally {
+          useAccountsStore.getState().clearAccounts();
           set({ user: null, isAuthenticated: false, isCheckingAuth: false });
         }
       },

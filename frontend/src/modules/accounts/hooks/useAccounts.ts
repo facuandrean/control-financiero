@@ -1,12 +1,15 @@
 import { useCallback, useState } from 'react';
+import { isAxiosError } from 'axios';
 import { api } from '../../../api/axios';
-import type { Account, CreateAccountInput } from '../../../types/account.types';
+import { useAccountsStore } from '../../../store';
+import type { CreateAccountInput } from '../../../types/account.types';
 
 const isValidNumber = (val: unknown): boolean =>
   val !== undefined && val !== null && String(val).trim() !== '' && !isNaN(Number(val));
 
 export const useAccounts = () => {
-  const [accounts, setAccounts] = useState<Account[]>([]);
+  const accounts = useAccountsStore((state) => state.accounts);
+  const fetchAccountsFromApi = useAccountsStore((state) => state.fetchAccountsFromApi);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
@@ -18,14 +21,14 @@ export const useAccounts = () => {
     setLoading(true);
     setError(null);
     try {
-      const response = await api.get('/accounts');
-      setAccounts(response.data.data || []);
-    } catch (err: any) {
-      setError(err.response?.data?.message || 'Error al obtener las cuentas');
+      await fetchAccountsFromApi();
+    } catch (err: unknown) {
+      const msg = isAxiosError(err) ? err.response?.data?.message : undefined;
+      setError(msg || 'Error al obtener las cuentas');
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [fetchAccountsFromApi]);
 
   const createAccount = async (data: CreateAccountInput): Promise<boolean> => {
     setLoading(true);
