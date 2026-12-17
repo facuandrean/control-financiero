@@ -29,10 +29,18 @@ exports.createTransactionSchema = zod_1.default.object({
     installments: zod_1.default.number().int().min(1).max(72).optional().default(1),
     status: zod_1.default.enum(["completed", "pending"]).optional().default("completed"),
 });
+const optionalExtraFeeAmount = zod_1.default
+    .number({ message: "El cargo adicional debe ser un número" })
+    .int("El cargo adicional debe ser un número entero")
+    .min(0, "El cargo adicional no puede ser negativo")
+    .max(1000000000, "El cargo adicional no puede superar 1.000.000.000")
+    .optional()
+    .default(0);
 exports.payInstallmentSchema = zod_1.default
     .object({
     accountID: zod_1.default.string().min(1, "ID de cuenta inválido").optional(),
     accountId: zod_1.default.string().min(1, "ID de cuenta inválido").optional(),
+    extraFeeAmount: optionalExtraFeeAmount,
 })
     .refine((data) => Boolean(data.accountID || data.accountId), {
     message: "La cuenta de pago es obligatoria",
@@ -46,6 +54,7 @@ exports.payInstallmentsBatchSchema = zod_1.default
         .max(100, "Máximo 100 cuotas por operación"),
     accountID: zod_1.default.string().min(1, "ID de cuenta inválido").optional(),
     accountId: zod_1.default.string().min(1, "ID de cuenta inválido").optional(),
+    extraFeeAmount: optionalExtraFeeAmount,
 })
     .refine((data) => Boolean(data.accountID || data.accountId), {
     message: "La cuenta de pago es obligatoria",

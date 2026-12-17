@@ -119,11 +119,13 @@ export const transactionController = {
       const id = req.params.id as string;
       const userID = req.user.id;
       const accountId = (req.body.accountID || req.body.accountId) as string;
+      const extraFeeAmount = Number(req.body.extraFeeAmount ?? 0);
 
       const result = await transactionService.payInstallment(
         id,
         accountId,
-        userID
+        userID,
+        extraFeeAmount
       );
 
       return sendSuccess(res, result, "Cuota pagada exitosamente", 200);
@@ -141,11 +143,13 @@ export const transactionController = {
       const userID = req.user.id;
       const transactionIds = req.body.transactionIds as string[];
       const accountId = (req.body.accountID || req.body.accountId) as string;
+      const extraFeeAmount = Number(req.body.extraFeeAmount ?? 0);
 
       const result = await transactionService.payInstallmentsBatch(
         transactionIds,
         accountId,
-        userID
+        userID,
+        extraFeeAmount
       );
 
       return sendSuccess(

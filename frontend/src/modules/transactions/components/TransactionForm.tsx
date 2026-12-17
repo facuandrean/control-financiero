@@ -484,6 +484,12 @@ export const TransactionForm = ({
                 errors={errors}
               />
 
+              {(creditCardMode || (currentType === 'Expense' && isCreditCard)) && (
+                <p className="first-installment-hint">
+                  Ingresá solo el <strong>monto final de la compra</strong> (sin mantenimiento ni impuestos del resumen; esos se calculan automáticamente al pagar la tarjeta).
+                </p>
+              )}
+
               {/* Cantidad de Cuotas (visible desde el primer momento en modo tarjeta o si la cuenta seleccionada es TC) */}
               {(creditCardMode || (currentType === 'Expense' && isCreditCard)) && (
                 <Input

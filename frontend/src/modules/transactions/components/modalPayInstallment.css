@@ -81,3 +81,24 @@
   white-space: nowrap;
   flex-shrink: 0;
 }
+
+.pay-summary-extra-fee .pay-summary-label {
+  color: #b45309;
+}
+
+.pay-summary-fee-value {
+  color: #b45309;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.pay-statement-fee-pill {
+  margin-top: 0.45rem;
+  padding: 0.45rem 0.65rem;
+  border-radius: 0.5rem;
+  background-color: #fef3c7;
+  border: 1px solid #f1b36c;
+  color: #92400e;
+  font-size: 0.78rem;
+  line-height: 1.35;
+}

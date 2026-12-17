@@ -18,6 +18,23 @@ import { accountService } from "../accounts/accounts.service";
 import { categoryService } from "../categories/categories.service";
 import { entityService } from "../entities/entities.service";
 
+const getArgentinaTodayDate = (): string => {
+  const nowUtc3 = new Date(Date.now() - 3 * 60 * 60 * 1000);
+  return nowUtc3.toISOString().split("T")[0];
+};
+
+const normalizeExtraFee = (rawFee?: number): number => {
+  const fee = rawFee ?? 0;
+  if (!Number.isInteger(fee) || fee < 0) {
+    throw new AppError(
+      "El monto de mantenimiento/impuestos debe ser un número entero mayor o igual a 0",
+      400,
+      "INVALID_EXTRA_FEE"
+    );
+  }
+  return fee;
+};
+
 const toAccounts = aliasedTable(accounts, "to_accounts");
 const payingAccounts = aliasedTable(accounts, "paying_accounts");
 
@@ -1154,8 +1171,11 @@ export const transactionService = {
   payInstallment: async (
     transactionId: string,
     accountId: string,
-    userId: string
+    userId: string,
+    extraFeeAmount = 0
   ): Promise<TransactionWithDetails> => {
+    const safeExtraFee = normalizeExtraFee(extraFeeAmount);
+
     return await db.transaction(async (tx) => {
       // 1. Busca la cuota por ID y valida que exista, pertenezca al usuario y status === 'pending'
       const installment = await tx
@@ -1200,7 +1220,9 @@ export const transactionService = {
           "CREDIT_CARD_PAYING_ACCOUNT_NOT_ALLOWED"
         );
       }
-      if ((payingAccount.amount ?? 0) < installment.amount) {
+
+      const totalDebit = installment.amount + safeExtraFee;
+      if ((payingAccount.amount ?? 0) < totalDebit) {
         throw new AppError("Saldo insuficiente en la cuenta de pago", 400, "INSUFFICIENT_FUNDS");
       }
 
@@ -1208,15 +1230,36 @@ export const transactionService = {
       const ccAccount = await tx
         .select()
         .from(accounts)
-        .where(eq(accounts.id, installment.accountID))
+        .where(and(eq(accounts.id, installment.accountID), eq(accounts.userID, userId)))
         .get();
 
       if (!ccAccount) {
         throw new AppError("Tarjeta de crédito asociada a la cuota no encontrada", 404, "ACCOUNT_NOT_FOUND");
       }
 
-      // 5. Resta el monto de la cuota al saldo de la cuenta de pago
-      const newPayingBalance = (payingAccount.amount ?? 0) - installment.amount;
+      // 5. Claim atómico para evitar doble pago concurrente
+      const claimed = await tx
+        .update(transactions)
+        .set({
+          status: "paid",
+          payingAccountID: payingAccount.id,
+          updatedAt: sql`datetime('now', '-3 hours')`,
+        })
+        .where(
+          and(
+            eq(transactions.id, installment.id),
+            eq(transactions.userID, userId),
+            eq(transactions.status, "pending")
+          )
+        )
+        .returning({ id: transactions.id });
+
+      if (claimed.length === 0) {
+        throw new AppError("La cuota ya no se encuentra pendiente de pago", 400, "INVALID_INSTALLMENT_STATUS");
+      }
+
+      // 6. Resta el total debitado (cuota + mantenimiento/impuestos) al saldo de la cuenta de pago
+      const newPayingBalance = (payingAccount.amount ?? 0) - totalDebit;
 
       await tx
         .update(accounts)
@@ -1226,7 +1269,7 @@ export const transactionService = {
         })
         .where(eq(accounts.id, payingAccount.id));
 
-      // 6. Resta el monto de la cuota a la deuda de la tarjeta de crédito (liberando límite disponible)
+      // 7. Resta solo el monto de la cuota a la deuda de la tarjeta de crédito (liberando límite disponible)
       const newCcBalance = (ccAccount.amount ?? 0) - installment.amount;
 
       await tx
@@ -1237,17 +1280,31 @@ export const transactionService = {
         })
         .where(eq(accounts.id, ccAccount.id));
 
-      // 7. Actualiza la cuota original: la cuota original ES la única transacción
-      await tx
-        .update(transactions)
-        .set({
-          status: "paid",
-          payingAccountID: payingAccount.id,
-          updatedAt: sql`datetime('now', '-3 hours')`,
-        })
-        .where(eq(transactions.id, installment.id));
+      // 8. Si hubo mantenimiento/impuestos del resumen, registrar el egreso en la cuenta de pago
+      if (safeExtraFee > 0) {
+        const cardLabel = ccAccount.bank
+          ? `${ccAccount.bank} - ${ccAccount.name}`
+          : ccAccount.name;
+        await tx.insert(transactions).values({
+          id: crypto.randomUUID(),
+          userID: userId,
+          type: "Expense",
+          amount: safeExtraFee,
+          accountID: payingAccount.id,
+          toAccountID: null,
+          categoryID: null,
+          entityID: null,
+          installmentGroupId: null,
+          status: "completed",
+          payingAccountID: null,
+          date: getArgentinaTodayDate(),
+          description: `Mantenimiento e impuestos del resumen (${cardLabel})`,
+          createdAt: sql`datetime('now', '-3 hours')` as unknown as string,
+          updatedAt: sql`datetime('now', '-3 hours')` as unknown as string,
+        });
+      }
 
-      // 8. Retorna la cuota original actualizada
+      // 9. Retorna la cuota original actualizada
       const updatedRow = await tx
         .select({
           transaction: transactions,
@@ -1284,12 +1341,16 @@ export const transactionService = {
   payInstallmentsBatch: async (
     transactionIds: string[],
     accountId: string,
-    userId: string
+    userId: string,
+    extraFeeAmount = 0
   ): Promise<{
     paidCount: number;
     totalAmount: number;
+    extraFeeAmount: number;
+    totalDebited: number;
     transactionIds: string[];
   }> => {
+    const safeExtraFee = normalizeExtraFee(extraFeeAmount);
     const uniqueIds = Array.from(new Set(transactionIds));
     if (uniqueIds.length === 0) {
       throw new AppError("Debe seleccionar al menos una cuota", 400, "EMPTY_BATCH");
@@ -1360,9 +1421,10 @@ export const transactionService = {
         totalsByCard.set(inst.accountID, (totalsByCard.get(inst.accountID) ?? 0) + inst.amount);
       }
 
-      if ((payingAccount.amount ?? 0) < totalAmount) {
+      const totalDebited = totalAmount + safeExtraFee;
+      if ((payingAccount.amount ?? 0) < totalDebited) {
         throw new AppError(
-          "Saldo insuficiente en la cuenta de pago para cubrir el total de las cuotas",
+          "Saldo insuficiente en la cuenta de pago para cubrir el total del resumen",
           400,
           "INSUFFICIENT_FUNDS"
         );
@@ -1410,16 +1472,16 @@ export const transactionService = {
         );
       }
 
-      // 5. Deduct total amount from paying account
+      // 5. Deduct total statement debit (installments + optional maintenance/taxes) from paying account
       await tx
         .update(accounts)
         .set({
-          amount: (payingAccount.amount ?? 0) - totalAmount,
+          amount: (payingAccount.amount ?? 0) - totalDebited,
           updatedAt: sql`datetime('now', '-3 hours')`,
         })
         .where(eq(accounts.id, payingAccount.id));
 
-      // 6. Deduct each card's total from its credit card balance
+      // 6. Deduct only each card's installment total from its credit card balance
       for (const ccAcc of ccAccounts) {
         const cardTotal = totalsByCard.get(ccAcc.id) ?? 0;
         await tx
@@ -1431,9 +1493,40 @@ export const transactionService = {
           .where(eq(accounts.id, ccAcc.id));
       }
 
+      // 7. Record optional statement maintenance/taxes as a completed Expense on the paying account
+      if (safeExtraFee > 0) {
+        const primaryCard = ccAccounts[0];
+        const cardLabel =
+          ccAccounts.length === 1 && primaryCard
+            ? primaryCard.bank
+              ? `${primaryCard.bank} - ${primaryCard.name}`
+              : primaryCard.name
+            : "Tarjetas de crédito";
+
+        await tx.insert(transactions).values({
+          id: crypto.randomUUID(),
+          userID: userId,
+          type: "Expense",
+          amount: safeExtraFee,
+          accountID: payingAccount.id,
+          toAccountID: null,
+          categoryID: null,
+          entityID: null,
+          installmentGroupId: null,
+          status: "completed",
+          payingAccountID: null,
+          date: getArgentinaTodayDate(),
+          description: `Mantenimiento e impuestos del resumen (${cardLabel})`,
+          createdAt: sql`datetime('now', '-3 hours')` as unknown as string,
+          updatedAt: sql`datetime('now', '-3 hours')` as unknown as string,
+        });
+      }
+
       return {
         paidCount: claimed.length,
         totalAmount,
+        extraFeeAmount: safeExtraFee,
+        totalDebited,
         transactionIds: uniqueIds,
       };
     });

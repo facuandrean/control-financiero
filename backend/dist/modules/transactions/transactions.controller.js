@@ -76,7 +76,8 @@ exports.transactionController = {
             const id = req.params.id;
             const userID = req.user.id;
             const accountId = (req.body.accountID || req.body.accountId);
-            const result = await transactions_service_1.transactionService.payInstallment(id, accountId, userID);
+            const extraFeeAmount = Number(req.body.extraFeeAmount ?? 0);
+            const result = await transactions_service_1.transactionService.payInstallment(id, accountId, userID, extraFeeAmount);
             return (0, responses_1.sendSuccess)(res, result, "Cuota pagada exitosamente", 200);
         }
         catch (error) {
@@ -88,7 +89,8 @@ exports.transactionController = {
             const userID = req.user.id;
             const transactionIds = req.body.transactionIds;
             const accountId = (req.body.accountID || req.body.accountId);
-            const result = await transactions_service_1.transactionService.payInstallmentsBatch(transactionIds, accountId, userID);
+            const extraFeeAmount = Number(req.body.extraFeeAmount ?? 0);
+            const result = await transactions_service_1.transactionService.payInstallmentsBatch(transactionIds, accountId, userID, extraFeeAmount);
             return (0, responses_1.sendSuccess)(res, result, `${result.paidCount} cuotas pagadas exitosamente`, 200);
         }
         catch (error) {

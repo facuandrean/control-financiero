@@ -3,6 +3,14 @@ import assert from "node:assert/strict";
 import * as txValidators from "../src/modules/transactions/transactions.validators.ts";
 import * as debtValidators from "../src/modules/debts/debts.validators.ts";
 
+const payInstallmentSchema = (
+  txValidators as unknown as {
+    payInstallmentSchema?: {
+      safeParse: (input: unknown) => { success: boolean; data?: Record<string, unknown> };
+    };
+  }
+).payInstallmentSchema;
+
 const payInstallmentsBatchSchema = (
   txValidators as unknown as {
     payInstallmentsBatchSchema?: {
@@ -100,6 +108,40 @@ describe("batch installment payment validators", () => {
       payDebtInstallmentsBatchSchema!.safeParse({
         installmentIds: [UUID_1],
         date: "12/12/2026",
+      }).success,
+      false
+    );
+  });
+
+  it("validates optional integer extraFeeAmount on single and batch credit card payments", () => {
+    assert.ok(payInstallmentSchema, "payInstallmentSchema should be exported");
+    assert.ok(payInstallmentsBatchSchema, "payInstallmentsBatchSchema should be exported");
+
+    const singleDefault = payInstallmentSchema!.safeParse({ accountID: ACC_UUID });
+    assert.equal(singleDefault.success, true);
+    assert.equal(singleDefault.data?.extraFeeAmount, 0);
+
+    const batchWithFee = payInstallmentsBatchSchema!.safeParse({
+      transactionIds: [UUID_1, UUID_2],
+      accountID: ACC_UUID,
+      extraFeeAmount: 14700,
+    });
+    assert.equal(batchWithFee.success, true);
+    assert.equal(batchWithFee.data?.extraFeeAmount, 14700);
+
+    // Reject negative or non-integer ARS fee amounts
+    assert.equal(
+      payInstallmentsBatchSchema!.safeParse({
+        transactionIds: [UUID_1],
+        accountID: ACC_UUID,
+        extraFeeAmount: -500,
+      }).success,
+      false
+    );
+    assert.equal(
+      payInstallmentSchema!.safeParse({
+        accountID: ACC_UUID,
+        extraFeeAmount: 14700.5,
       }).success,
       false
     );

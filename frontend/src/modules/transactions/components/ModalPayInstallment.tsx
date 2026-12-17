@@ -75,6 +75,7 @@ export const ModalPayInstallment = ({
   onHidden,
 }: ModalPayInstallmentProps) => {
   const [payAccountId, setPayAccountId] = useState<string>('');
+  const [statementTotalInput, setStatementTotalInput] = useState<string>('');
   const [payLoading, setPayLoading] = useState(false);
   const [payError, setPayError] = useState<string | null>(null);
   const [paySuccess, setPaySuccess] = useState<string | null>(null);
@@ -100,6 +101,34 @@ export const ModalPayInstallment = ({
 
   const isBatchMode = Boolean(batch && batch.installments.length > 0);
   const hasTarget = isBatchMode || Boolean(installment);
+  const baseAmount = isBatchMode && batch ? batch.totalAmount : (installment?.amount ?? 0);
+
+  const statementCalc = useMemo(() => {
+    const trimmed = statementTotalInput.trim();
+    if (!trimmed) {
+      return { extraFeeAmount: 0, totalToDebit: baseAmount, validationError: null as string | null };
+    }
+    const parsed = Number(trimmed);
+    if (!Number.isFinite(parsed) || !Number.isInteger(parsed)) {
+      return {
+        extraFeeAmount: 0,
+        totalToDebit: baseAmount,
+        validationError: 'Ingresá un monto entero sin centavos',
+      };
+    }
+    if (parsed < baseAmount) {
+      return {
+        extraFeeAmount: 0,
+        totalToDebit: baseAmount,
+        validationError: `El total del resumen no puede ser menor al subtotal de cuotas (${formatCurrency(baseAmount)})`,
+      };
+    }
+    return {
+      extraFeeAmount: parsed - baseAmount,
+      totalToDebit: parsed,
+      validationError: null as string | null,
+    };
+  }, [statementTotalInput, baseAmount]);
 
   // Only non-credit-card active accounts can pay a credit card obligation
   const eligibleAccounts = useMemo(() => {
@@ -127,6 +156,7 @@ export const ModalPayInstallment = ({
   useEffect(() => {
     if (targetKey) {
       clearCloseTimer();
+      setStatementTotalInput('');
       setPayError(null);
       setPaySuccess(null);
       setIsSuccessClosing(false);
@@ -151,24 +181,43 @@ export const ModalPayInstallment = ({
       setPayError('Por favor selecciona una cuenta para realizar el pago');
       return;
     }
+    if (statementCalc.validationError) {
+      setPayError(statementCalc.validationError);
+      return;
+    }
 
     setPayLoading(true);
     setPayError(null);
     setPaySuccess(null);
     try {
+      const feePayload =
+        statementCalc.extraFeeAmount > 0
+          ? { extraFeeAmount: statementCalc.extraFeeAmount }
+          : {};
+
       if (isBatchMode && batch) {
         await api.post('/transactions/pay-batch', {
           transactionIds: batch.installments.map((item) => item.id),
           accountID: payAccountId,
           accountId: payAccountId,
+          ...feePayload,
         });
-        setPaySuccess(`¡${batch.installments.length} cuotas pagadas correctamente!`);
+        setPaySuccess(
+          statementCalc.extraFeeAmount > 0
+            ? `¡${batch.installments.length} cuotas y mantenimiento registrados correctamente!`
+            : `¡${batch.installments.length} cuotas pagadas correctamente!`
+        );
       } else if (installment) {
         await api.post(`/transactions/${installment.id}/pay`, {
           accountID: payAccountId,
           accountId: payAccountId,
+          ...feePayload,
         });
-        setPaySuccess('¡Cuota pagada correctamente!');
+        setPaySuccess(
+          statementCalc.extraFeeAmount > 0
+            ? '¡Cuota y mantenimiento del resumen pagados correctamente!'
+            : '¡Cuota pagada correctamente!'
+        );
       }
       setIsSuccessClosing(true);
       try {
@@ -205,6 +254,7 @@ export const ModalPayInstallment = ({
       onHidden={() => {
         clearCloseTimer();
         setPayAccountId('');
+        setStatementTotalInput('');
         setIsSuccessClosing(false);
         clearPayError();
         clearPaySuccess();
@@ -214,7 +264,11 @@ export const ModalPayInstallment = ({
         label: isBatchMode ? 'Confirmar pago total' : 'Confirmar pago',
         labelLoading: 'Pagando...',
         className: 'btn-submit-post',
-        disabled: !payAccountId || payLoading || isSuccessClosing,
+        disabled:
+          !payAccountId ||
+          Boolean(statementCalc.validationError) ||
+          payLoading ||
+          isSuccessClosing,
         onClick: () => {},
       }}
     >
@@ -245,10 +299,26 @@ export const ModalPayInstallment = ({
                     </div>
                   ))}
                 </div>
+                {statementCalc.extraFeeAmount > 0 && (
+                  <>
+                    <div className="pay-summary-row">
+                      <span className="pay-summary-label">Subtotal cuotas</span>
+                      <span className="pay-summary-value">{formatCurrency(baseAmount)}</span>
+                    </div>
+                    <div className="pay-summary-row pay-summary-extra-fee">
+                      <span className="pay-summary-label">Mantenimiento / impuestos</span>
+                      <span className="pay-summary-fee-value">
+                        +{formatCurrency(statementCalc.extraFeeAmount)}
+                      </span>
+                    </div>
+                  </>
+                )}
                 <div className="pay-summary-row pay-summary-total">
-                  <span className="pay-summary-label">Total a pagar</span>
+                  <span className="pay-summary-label">
+                    {statementCalc.extraFeeAmount > 0 ? 'Total a debitar' : 'Total a pagar'}
+                  </span>
                   <span className="pay-summary-amount">
-                    {formatCurrency(batch.totalAmount)}
+                    {formatCurrency(statementCalc.totalToDebit)}
                   </span>
                 </div>
               </>
@@ -273,14 +343,69 @@ export const ModalPayInstallment = ({
                     {formatDate(installment.date)}
                   </span>
                 </div>
+                {statementCalc.extraFeeAmount > 0 && (
+                  <>
+                    <div className="pay-summary-row">
+                      <span className="pay-summary-label">Subtotal cuota</span>
+                      <span className="pay-summary-value">{formatCurrency(baseAmount)}</span>
+                    </div>
+                    <div className="pay-summary-row pay-summary-extra-fee">
+                      <span className="pay-summary-label">Mantenimiento / impuestos</span>
+                      <span className="pay-summary-fee-value">
+                        +{formatCurrency(statementCalc.extraFeeAmount)}
+                      </span>
+                    </div>
+                  </>
+                )}
                 <div className="pay-summary-row pay-summary-total">
-                  <span className="pay-summary-label">Monto de la cuota</span>
+                  <span className="pay-summary-label">
+                    {statementCalc.extraFeeAmount > 0 ? 'Total a debitar' : 'Monto de la cuota'}
+                  </span>
                   <span className="pay-summary-amount">
-                    {formatCurrency(installment.amount)}
+                    {formatCurrency(statementCalc.totalToDebit)}
                   </span>
                 </div>
               </>
             ) : null}
+          </div>
+
+          <div className="mt-3">
+            <label
+              htmlFor={`${id}-statement-total`}
+              className="form-label fw-bold"
+              style={{ fontSize: '0.875rem' }}
+            >
+              Total real del resumen (opcional)
+            </label>
+            <input
+              id={`${id}-statement-total`}
+              type="number"
+              inputMode="numeric"
+              min={baseAmount}
+              step="1"
+              className={`form-control ${statementCalc.validationError ? 'is-invalid' : ''}`}
+              placeholder={`Ej: ${baseAmount} (si coincide, dejalo vacío)`}
+              value={statementTotalInput}
+              onChange={(e) => {
+                setStatementTotalInput(e.target.value);
+                clearPayError();
+              }}
+              disabled={payLoading || isSuccessClosing}
+            />
+            {statementCalc.validationError ? (
+              <div className="invalid-feedback d-block">
+                {statementCalc.validationError}
+              </div>
+            ) : statementCalc.extraFeeAmount > 0 ? (
+              <div className="pay-statement-fee-pill">
+                Diferencia detectada: <strong>+{formatCurrency(statementCalc.extraFeeAmount)}</strong>{' '}
+                (se registrará automáticamente como egreso de mantenimiento e impuestos del resumen).
+              </div>
+            ) : (
+              <small className="text-muted d-block mt-1" style={{ fontSize: '0.78rem' }}>
+                Si tu resumen incluye mantenimiento o impuestos, escribí el total que figura en tu banco y calculamos la diferencia automáticamente.
+              </small>
+            )}
           </div>
 
           <div className="mt-3">

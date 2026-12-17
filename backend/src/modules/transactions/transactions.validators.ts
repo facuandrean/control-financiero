@@ -26,10 +26,19 @@ export const createTransactionSchema = z.object({
   status: z.enum(["completed", "pending"]).optional().default("completed"),
 });
 
+const optionalExtraFeeAmount = z
+  .number({ message: "El cargo adicional debe ser un número" })
+  .int("El cargo adicional debe ser un número entero")
+  .min(0, "El cargo adicional no puede ser negativo")
+  .max(1000000000, "El cargo adicional no puede superar 1.000.000.000")
+  .optional()
+  .default(0);
+
 export const payInstallmentSchema = z
   .object({
     accountID: z.string().min(1, "ID de cuenta inválido").optional(),
     accountId: z.string().min(1, "ID de cuenta inválido").optional(),
+    extraFeeAmount: optionalExtraFeeAmount,
   })
   .refine((data) => Boolean(data.accountID || data.accountId), {
     message: "La cuenta de pago es obligatoria",
@@ -44,6 +53,7 @@ export const payInstallmentsBatchSchema = z
       .max(100, "Máximo 100 cuotas por operación"),
     accountID: z.string().min(1, "ID de cuenta inválido").optional(),
     accountId: z.string().min(1, "ID de cuenta inválido").optional(),
+    extraFeeAmount: optionalExtraFeeAmount,
   })
   .refine((data) => Boolean(data.accountID || data.accountId), {
     message: "La cuenta de pago es obligatoria",

@@ -16,6 +16,17 @@ const crypto_1 = __importDefault(require("crypto"));
 const accounts_service_1 = require("../accounts/accounts.service");
 const categories_service_1 = require("../categories/categories.service");
 const entities_service_1 = require("../entities/entities.service");
+const getArgentinaTodayDate = () => {
+    const nowUtc3 = new Date(Date.now() - 3 * 60 * 60 * 1000);
+    return nowUtc3.toISOString().split("T")[0];
+};
+const normalizeExtraFee = (rawFee) => {
+    const fee = rawFee ?? 0;
+    if (!Number.isInteger(fee) || fee < 0) {
+        throw new AppError_1.AppError("El monto de mantenimiento/impuestos debe ser un número entero mayor o igual a 0", 400, "INVALID_EXTRA_FEE");
+    }
+    return fee;
+};
 const toAccounts = (0, drizzle_orm_1.aliasedTable)(accounts_schema_1.accounts, "to_accounts");
 const payingAccounts = (0, drizzle_orm_1.aliasedTable)(accounts_schema_1.accounts, "paying_accounts");
 const isCreditCard = (accountType, accountTag) => {
@@ -923,7 +934,8 @@ exports.transactionService = {
                 .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(transactions_schema_1.transactions.id, id), (0, drizzle_orm_1.eq)(transactions_schema_1.transactions.userID, userID)));
         });
     },
-    payInstallment: async (transactionId, accountId, userId) => {
+    payInstallment: async (transactionId, accountId, userId, extraFeeAmount = 0) => {
+        const safeExtraFee = normalizeExtraFee(extraFeeAmount);
         return await db_1.db.transaction(async (tx) => {
             // 1. Busca la cuota por ID y valida que exista, pertenezca al usuario y status === 'pending'
             const installment = await tx
@@ -957,20 +969,34 @@ exports.transactionService = {
             if (isPayingCard) {
                 throw new AppError_1.AppError("No puedes pagar una cuota utilizando una tarjeta de crédito. Selecciona una cuenta bancaria, billetera o efectivo.", 400, "CREDIT_CARD_PAYING_ACCOUNT_NOT_ALLOWED");
             }
-            if ((payingAccount.amount ?? 0) < installment.amount) {
+            const totalDebit = installment.amount + safeExtraFee;
+            if ((payingAccount.amount ?? 0) < totalDebit) {
                 throw new AppError_1.AppError("Saldo insuficiente en la cuenta de pago", 400, "INSUFFICIENT_FUNDS");
             }
             // 4. Buscar tarjeta de crédito asociada a la cuota
             const ccAccount = await tx
                 .select()
                 .from(accounts_schema_1.accounts)
-                .where((0, drizzle_orm_1.eq)(accounts_schema_1.accounts.id, installment.accountID))
+                .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(accounts_schema_1.accounts.id, installment.accountID), (0, drizzle_orm_1.eq)(accounts_schema_1.accounts.userID, userId)))
                 .get();
             if (!ccAccount) {
                 throw new AppError_1.AppError("Tarjeta de crédito asociada a la cuota no encontrada", 404, "ACCOUNT_NOT_FOUND");
             }
-            // 5. Resta el monto de la cuota al saldo de la cuenta de pago
-            const newPayingBalance = (payingAccount.amount ?? 0) - installment.amount;
+            // 5. Claim atómico para evitar doble pago concurrente
+            const claimed = await tx
+                .update(transactions_schema_1.transactions)
+                .set({
+                status: "paid",
+                payingAccountID: payingAccount.id,
+                updatedAt: (0, drizzle_orm_1.sql) `datetime('now', '-3 hours')`,
+            })
+                .where((0, drizzle_orm_1.and)((0, drizzle_orm_1.eq)(transactions_schema_1.transactions.id, installment.id), (0, drizzle_orm_1.eq)(transactions_schema_1.transactions.userID, userId), (0, drizzle_orm_1.eq)(transactions_schema_1.transactions.status, "pending")))
+                .returning({ id: transactions_schema_1.transactions.id });
+            if (claimed.length === 0) {
+                throw new AppError_1.AppError("La cuota ya no se encuentra pendiente de pago", 400, "INVALID_INSTALLMENT_STATUS");
+            }
+            // 6. Resta el total debitado (cuota + mantenimiento/impuestos) al saldo de la cuenta de pago
+            const newPayingBalance = (payingAccount.amount ?? 0) - totalDebit;
             await tx
                 .update(accounts_schema_1.accounts)
                 .set({
@@ -978,7 +1004,7 @@ exports.transactionService = {
                 updatedAt: (0, drizzle_orm_1.sql) `datetime('now', '-3 hours')`,
             })
                 .where((0, drizzle_orm_1.eq)(accounts_schema_1.accounts.id, payingAccount.id));
-            // 6. Resta el monto de la cuota a la deuda de la tarjeta de crédito (liberando límite disponible)
+            // 7. Resta solo el monto de la cuota a la deuda de la tarjeta de crédito (liberando límite disponible)
             const newCcBalance = (ccAccount.amount ?? 0) - installment.amount;
             await tx
                 .update(accounts_schema_1.accounts)
@@ -987,16 +1013,30 @@ exports.transactionService = {
                 updatedAt: (0, drizzle_orm_1.sql) `datetime('now', '-3 hours')`,
             })
                 .where((0, drizzle_orm_1.eq)(accounts_schema_1.accounts.id, ccAccount.id));
-            // 7. Actualiza la cuota original: la cuota original ES la única transacción
-            await tx
-                .update(transactions_schema_1.transactions)
-                .set({
-                status: "paid",
-                payingAccountID: payingAccount.id,
-                updatedAt: (0, drizzle_orm_1.sql) `datetime('now', '-3 hours')`,
-            })
-                .where((0, drizzle_orm_1.eq)(transactions_schema_1.transactions.id, installment.id));
-            // 8. Retorna la cuota original actualizada
+            // 8. Si hubo mantenimiento/impuestos del resumen, registrar el egreso en la cuenta de pago
+            if (safeExtraFee > 0) {
+                const cardLabel = ccAccount.bank
+                    ? `${ccAccount.bank} - ${ccAccount.name}`
+                    : ccAccount.name;
+                await tx.insert(transactions_schema_1.transactions).values({
+                    id: crypto_1.default.randomUUID(),
+                    userID: userId,
+                    type: "Expense",
+                    amount: safeExtraFee,
+                    accountID: payingAccount.id,
+                    toAccountID: null,
+                    categoryID: null,
+                    entityID: null,
+                    installmentGroupId: null,
+                    status: "completed",
+                    payingAccountID: null,
+                    date: getArgentinaTodayDate(),
+                    description: `Mantenimiento e impuestos del resumen (${cardLabel})`,
+                    createdAt: (0, drizzle_orm_1.sql) `datetime('now', '-3 hours')`,
+                    updatedAt: (0, drizzle_orm_1.sql) `datetime('now', '-3 hours')`,
+                });
+            }
+            // 9. Retorna la cuota original actualizada
             const updatedRow = await tx
                 .select({
                 transaction: transactions_schema_1.transactions,
@@ -1027,7 +1067,8 @@ exports.transactionService = {
             };
         });
     },
-    payInstallmentsBatch: async (transactionIds, accountId, userId) => {
+    payInstallmentsBatch: async (transactionIds, accountId, userId, extraFeeAmount = 0) => {
+        const safeExtraFee = normalizeExtraFee(extraFeeAmount);
         const uniqueIds = Array.from(new Set(transactionIds));
         if (uniqueIds.length === 0) {
             throw new AppError_1.AppError("Debe seleccionar al menos una cuota", 400, "EMPTY_BATCH");
@@ -1071,8 +1112,9 @@ exports.transactionService = {
                 totalAmount += inst.amount;
                 totalsByCard.set(inst.accountID, (totalsByCard.get(inst.accountID) ?? 0) + inst.amount);
             }
-            if ((payingAccount.amount ?? 0) < totalAmount) {
-                throw new AppError_1.AppError("Saldo insuficiente en la cuenta de pago para cubrir el total de las cuotas", 400, "INSUFFICIENT_FUNDS");
+            const totalDebited = totalAmount + safeExtraFee;
+            if ((payingAccount.amount ?? 0) < totalDebited) {
+                throw new AppError_1.AppError("Saldo insuficiente en la cuenta de pago para cubrir el total del resumen", 400, "INSUFFICIENT_FUNDS");
             }
             // 3. Verify all associated credit card accounts exist and belong to the user
             const ccAccountIds = Array.from(totalsByCard.keys());
@@ -1097,15 +1139,15 @@ exports.transactionService = {
             if (claimed.length !== uniqueIds.length) {
                 throw new AppError_1.AppError("Una o más cuotas ya fueron pagadas en otro proceso", 400, "INVALID_INSTALLMENT_STATUS");
             }
-            // 5. Deduct total amount from paying account
+            // 5. Deduct total statement debit (installments + optional maintenance/taxes) from paying account
             await tx
                 .update(accounts_schema_1.accounts)
                 .set({
-                amount: (payingAccount.amount ?? 0) - totalAmount,
+                amount: (payingAccount.amount ?? 0) - totalDebited,
                 updatedAt: (0, drizzle_orm_1.sql) `datetime('now', '-3 hours')`,
             })
                 .where((0, drizzle_orm_1.eq)(accounts_schema_1.accounts.id, payingAccount.id));
-            // 6. Deduct each card's total from its credit card balance
+            // 6. Deduct only each card's installment total from its credit card balance
             for (const ccAcc of ccAccounts) {
                 const cardTotal = totalsByCard.get(ccAcc.id) ?? 0;
                 await tx
@@ -1116,9 +1158,37 @@ exports.transactionService = {
                 })
                     .where((0, drizzle_orm_1.eq)(accounts_schema_1.accounts.id, ccAcc.id));
             }
+            // 7. Record optional statement maintenance/taxes as a completed Expense on the paying account
+            if (safeExtraFee > 0) {
+                const primaryCard = ccAccounts[0];
+                const cardLabel = ccAccounts.length === 1 && primaryCard
+                    ? primaryCard.bank
+                        ? `${primaryCard.bank} - ${primaryCard.name}`
+                        : primaryCard.name
+                    : "Tarjetas de crédito";
+                await tx.insert(transactions_schema_1.transactions).values({
+                    id: crypto_1.default.randomUUID(),
+                    userID: userId,
+                    type: "Expense",
+                    amount: safeExtraFee,
+                    accountID: payingAccount.id,
+                    toAccountID: null,
+                    categoryID: null,
+                    entityID: null,
+                    installmentGroupId: null,
+                    status: "completed",
+                    payingAccountID: null,
+                    date: getArgentinaTodayDate(),
+                    description: `Mantenimiento e impuestos del resumen (${cardLabel})`,
+                    createdAt: (0, drizzle_orm_1.sql) `datetime('now', '-3 hours')`,
+                    updatedAt: (0, drizzle_orm_1.sql) `datetime('now', '-3 hours')`,
+                });
+            }
             return {
                 paidCount: claimed.length,
                 totalAmount,
+                extraFeeAmount: safeExtraFee,
+                totalDebited,
                 transactionIds: uniqueIds,
             };
         });
