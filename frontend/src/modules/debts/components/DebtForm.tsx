@@ -6,6 +6,7 @@ import { formatDisplayDate, getLocalDateString } from '../../../utils/date.utils
 import { sortOptionsByLabel } from '../../../utils/sort.utils';
 import type { Account } from '../../../types/account.types';
 import type { Debt } from '../../../types/debt.types';
+import './debtInstallmentToggle.css';
 
 interface DebtFormProps {
   debts?: Debt[];
@@ -95,7 +96,8 @@ export const DebtForm = ({
         entityID: '',
         type: 'Payable',
         amount: '',
-        installments: 1,
+        paymentMode: 'single',
+        installments: 2,
         description: '',
         date: today,
         accountID: '',
@@ -112,7 +114,10 @@ export const DebtForm = ({
         d.status !== 'Settled'
     );
 
-    const installmentsCount = Math.max(1, Number(data.installments) || 1);
+    const isInstallments = data.paymentMode === 'installments';
+    const installmentsCount = isInstallments
+      ? Math.max(2, Number(data.installments) || 2)
+      : 1;
     const selectedDate = data.date || today;
 
     await onSubmit(
@@ -144,11 +149,12 @@ export const DebtForm = ({
       modalId={modalId}
       defaultValues={formDefaultValues}
     >
-      {({ control, errors, watch }) => {
+      {({ control, errors, watch, setValue }) => {
         const selectedEntityID = watch('entityID');
         const selectedType = watch('type');
         const watchedAmount = Number(watch('amount')) || 0;
-        const watchedInstallments = Number(watch('installments')) || 1;
+        const paymentMode = watch('paymentMode') === 'installments' ? 'installments' : 'single';
+        const watchedInstallments = Number(watch('installments')) || 2;
         const watchedDate = watch('date') || today;
 
         const existingDebt = debts.find(
@@ -158,13 +164,13 @@ export const DebtForm = ({
             d.status !== 'Settled'
         );
 
-        const isInstallmentPlan = watchedInstallments > 1;
+        const isInstallmentPlan = paymentMode === 'installments';
         const perInstallmentPreview =
-          isInstallmentPlan && watchedAmount > 0
+          isInstallmentPlan && watchedAmount > 0 && watchedInstallments >= 2
             ? Math.floor(watchedAmount / watchedInstallments)
             : null;
         const firstInstallmentRemainder =
-          isInstallmentPlan && watchedAmount > 0
+          isInstallmentPlan && watchedAmount > 0 && watchedInstallments >= 2
             ? watchedAmount % watchedInstallments
             : 0;
 
@@ -219,52 +225,90 @@ export const DebtForm = ({
               errors={errors}
             />
 
-            <Input
-              formID={formId}
-              name="installments"
-              label="Cantidad de Cuotas (1 = sin cuotas)"
-              placeholder="1"
-              type="number"
-              control={control}
-              rules={{
-                min: { value: 1, message: 'Mínimo 1 cuota' },
-                max: { value: 72, message: 'Máximo 72 cuotas' },
-                validate: (val) =>
-                  Number.isInteger(Number(val)) || 'La cantidad de cuotas debe ser entera',
-              }}
-              errors={errors}
-            />
+            <div className="debt-payment-mode-field">
+              <span className="debt-payment-mode-label">
+                {selectedType === 'Receivable'
+                  ? '¿Es en un solo cobro o en cuotas?'
+                  : '¿Es en un solo pago o en cuotas?'}
+              </span>
+              <div
+                className="debt-payment-mode-toggle"
+                role="group"
+                aria-label="Modalidad de cuotas"
+              >
+                <button
+                  type="button"
+                  className={`debt-payment-mode-btn ${!isInstallmentPlan ? 'active' : ''}`}
+                  aria-pressed={!isInstallmentPlan}
+                  onClick={() => setValue('paymentMode', 'single')}
+                >
+                  {selectedType === 'Receivable' ? 'Un solo cobro' : 'Un solo pago'}
+                </button>
+                <button
+                  type="button"
+                  className={`debt-payment-mode-btn ${isInstallmentPlan ? 'active' : ''}`}
+                  aria-pressed={isInstallmentPlan}
+                  onClick={() => {
+                    setValue('paymentMode', 'installments');
+                    if ((Number(watch('installments')) || 0) < 2) {
+                      setValue('installments', 2);
+                    }
+                  }}
+                >
+                  En cuotas
+                </button>
+              </div>
+            </div>
 
             {isInstallmentPlan && (
-              <p
-                className="text-muted"
-                style={{ fontSize: '0.8rem', marginTop: '-0.5rem', marginBottom: '0.85rem' }}
-              >
-                {perInstallmentPreview !== null ? (
-                  <>
-                    Se planificarán <strong>{watchedInstallments} cuotas</strong> mensuales de{' '}
-                    <strong>{formatCurrency(perInstallmentPreview)}</strong>
-                    {firstInstallmentRemainder > 0 && (
-                      <>
-                        {' '}
-                        (1° cuota de{' '}
-                        <strong>
-                          {formatCurrency(perInstallmentPreview + firstInstallmentRemainder)}
-                        </strong>
-                        )
-                      </>
-                    )}{' '}
-                    a partir del <strong>{formatDisplayDate(watchedDate)}</strong> y aparecerán mes
-                    a mes en el Inicio.
-                  </>
-                ) : (
-                  <>
-                    Se planificarán <strong>{watchedInstallments} cuotas</strong> mensuales que
-                    aparecerán en el Inicio para registrar cada{' '}
-                    {selectedType === 'Receivable' ? 'cobro' : 'pago'}.
-                  </>
-                )}
-              </p>
+              <>
+                <Input
+                  formID={formId}
+                  name="installments"
+                  label="Cantidad de Cuotas"
+                  placeholder="Ej: 3"
+                  type="number"
+                  control={control}
+                  rules={{
+                    required: 'Indicá la cantidad de cuotas',
+                    min: { value: 2, message: 'Mínimo 2 cuotas' },
+                    max: { value: 72, message: 'Máximo 72 cuotas' },
+                    validate: (val) =>
+                      Number.isInteger(Number(val)) || 'La cantidad de cuotas debe ser entera',
+                  }}
+                  errors={errors}
+                />
+
+                <p
+                  className="text-muted"
+                  style={{ fontSize: '0.8rem', marginTop: '-0.5rem', marginBottom: '0.85rem' }}
+                >
+                  {perInstallmentPreview !== null ? (
+                    <>
+                      Se planificarán <strong>{watchedInstallments} cuotas</strong> mensuales de{' '}
+                      <strong>{formatCurrency(perInstallmentPreview)}</strong>
+                      {firstInstallmentRemainder > 0 && (
+                        <>
+                          {' '}
+                          (1° cuota de{' '}
+                          <strong>
+                            {formatCurrency(perInstallmentPreview + firstInstallmentRemainder)}
+                          </strong>
+                          )
+                        </>
+                      )}{' '}
+                      a partir del <strong>{formatDisplayDate(watchedDate)}</strong> y aparecerán mes
+                      a mes en el Inicio.
+                    </>
+                  ) : (
+                    <>
+                      Se planificarán <strong>{watchedInstallments} cuotas</strong> mensuales que
+                      aparecerán en el Inicio para registrar cada{' '}
+                      {selectedType === 'Receivable' ? 'cobro' : 'pago'}.
+                    </>
+                  )}
+                </p>
+              </>
             )}
 
             <Input
