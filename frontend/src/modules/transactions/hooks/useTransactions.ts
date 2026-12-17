@@ -1,4 +1,5 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { isAxiosError } from 'axios';
 import { api } from '../../../api/axios';
 import { useClear } from '../../../hooks/useClear';
 import type {
@@ -10,9 +11,14 @@ import type {
 export const useTransactions = () => {
   const [transactions, setTransactions] = useState<Transaction[]>([]);
   const [loading, setLoading] = useState(false);
+  const [isFetching, setIsFetching] = useState(false);
+  const [hasLoaded, setHasLoaded] = useState(false);
+  const [fetchError, setFetchError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
   const lastFiltersRef = useRef<TransactionFilters | undefined>(undefined);
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const requestSeqRef = useRef(0);
 
   const clearError = useCallback(() => setError(null), []);
   const clearSuccess = useCallback(() => setSuccess(null), []);
@@ -20,30 +26,63 @@ export const useTransactions = () => {
   useClear({ message: error, clearMessage: clearError, time: 5000 });
   useClear({ message: success, clearMessage: clearSuccess, time: 4000 });
 
+  useEffect(() => {
+    return () => {
+      abortControllerRef.current?.abort();
+    };
+  }, []);
+
   const fetchTransactions = useCallback(async (filters?: TransactionFilters) => {
+    abortControllerRef.current?.abort();
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+    const requestId = ++requestSeqRef.current;
+
     lastFiltersRef.current = filters;
-    setLoading(true);
+    setIsFetching(true);
+    setFetchError(null);
     try {
-      const params: Record<string, any> = {};
+      const params: Record<string, string | number> = {};
       if (filters?.month !== undefined) params.month = filters.month;
       if (filters?.year !== undefined) params.year = filters.year;
       if (filters?.accountID) params.accountID = filters.accountID;
       if (filters?.type) params.type = filters.type;
 
-      const response = await api.get('/transactions', { params });
+      const response = await api.get('/transactions', {
+        params,
+        signal: controller.signal,
+      });
+      if (requestId !== requestSeqRef.current) return;
+
       const rawList: Transaction[] = Array.isArray(response.data)
         ? response.data
         : response.data.data || [];
 
       setTransactions(rawList);
-    } catch (err: any) {
-      if (err.response?.status === 404) {
+      setHasLoaded(true);
+    } catch (err: unknown) {
+      if (
+        controller.signal.aborted ||
+        (isAxiosError(err) && err.code === 'ERR_CANCELED') ||
+        (err instanceof Error && err.name === 'CanceledError')
+      ) {
+        return;
+      }
+      if (requestId !== requestSeqRef.current) return;
+
+      if (isAxiosError(err) && err.response?.status === 404) {
         setTransactions([]);
+        setHasLoaded(true);
       } else {
-        setError(err.response?.data?.message || 'Error al cargar las transacciones');
+        const msg =
+          (isAxiosError(err) ? err.response?.data?.message : undefined) ||
+          'Error al cargar las transacciones';
+        setFetchError(msg);
       }
     } finally {
-      setLoading(false);
+      if (requestId === requestSeqRef.current) {
+        setIsFetching(false);
+      }
     }
   }, []);
 
@@ -160,6 +199,9 @@ export const useTransactions = () => {
   return {
     transactions,
     loading,
+    isFetching,
+    hasLoaded,
+    fetchError,
     error,
     success,
     fetchTransactions,

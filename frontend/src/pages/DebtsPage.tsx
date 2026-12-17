@@ -38,6 +38,8 @@ export const DebtsPage = ({ section }: DebtsPageProps) => {
   const {
     debts,
     loading,
+    isFetching,
+    hasLoaded,
     error,
     fetchError,
     success,
@@ -353,6 +355,8 @@ export const DebtsPage = ({ section }: DebtsPageProps) => {
   };
 
   const activeDebtForMovement = selectedDebt || currentLedgerDebt;
+  const isInitialLoading = !hasLoaded && !fetchError;
+  const isRefreshing = isFetching && hasLoaded;
 
   return (
     <MainLayout
@@ -397,8 +401,28 @@ export const DebtsPage = ({ section }: DebtsPageProps) => {
           />
 
           <div className="debts-page-container">
-            {/* BANNER DE ERROR DE CARGA */}
-            {fetchError && (
+            {isRefreshing && (
+              <div
+                className="debts-top-progress-bar"
+                role="status"
+                aria-label="Actualizando deudas y cobros"
+              >
+                <div className="debts-top-progress-indicator" />
+              </div>
+            )}
+
+            {isInitialLoading ? (
+              <div
+                className="debts-initial-loading-state"
+                role="status"
+                aria-live="polite"
+              >
+                <Loading />
+                <p className="debts-initial-loading-text">
+                  Cargando deudas y cobros...
+                </p>
+              </div>
+            ) : !hasLoaded && fetchError ? (
               <div className="debts-fetch-error-banner" role="alert">
                 <div className="debts-fetch-error-content">
                   <BsExclamationTriangle size={20} className="debts-fetch-error-icon" />
@@ -411,18 +435,40 @@ export const DebtsPage = ({ section }: DebtsPageProps) => {
                   type="button"
                   className="btn-retry-debts"
                   onClick={() => fetchDebts()}
-                  disabled={loading}
+                  disabled={isFetching}
                 >
                   <BsArrowClockwise size={15} />
-                  {loading ? 'Reintentando...' : 'Reintentar'}
+                  {isFetching ? 'Reintentando...' : 'Reintentar'}
                 </button>
               </div>
-            )}
-
-            {!(fetchError && debts.length === 0) && (
+            ) : (
               <>
+                {/* BANNER DE ERROR AL REFRESCAR */}
+                {fetchError && (
+                  <div className="debts-fetch-error-banner" role="alert">
+                    <div className="debts-fetch-error-content">
+                      <BsExclamationTriangle size={20} className="debts-fetch-error-icon" />
+                      <div className="debts-fetch-error-text">
+                        <strong>No se pudieron actualizar las deudas</strong>
+                        <span>{fetchError}</span>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      className="btn-retry-debts"
+                      onClick={() => fetchDebts()}
+                      disabled={isFetching}
+                    >
+                      <BsArrowClockwise size={15} />
+                      {isFetching ? 'Reintentando...' : 'Reintentar'}
+                    </button>
+                  </div>
+                )}
+
                 {/* MÉTRICAS FINANCIERAS */}
-                <DebtMetrics debts={debts} />
+                <div className={isRefreshing ? 'debts-section-refreshing' : undefined}>
+                  <DebtMetrics debts={debts} />
+                </div>
 
                 {/* CONTROLES Y FILTROS */}
                 <BodyContent className="debts-controls-box">
@@ -456,6 +502,19 @@ export const DebtsPage = ({ section }: DebtsPageProps) => {
                       >
                         Saldadas
                       </button>
+                      {isRefreshing && (
+                        <span
+                          className="debts-updating-pill"
+                          role="status"
+                          aria-live="polite"
+                        >
+                          <span
+                            className="spinner-border spinner-border-sm"
+                            aria-hidden="true"
+                          />
+                          Actualizando...
+                        </span>
+                      )}
                     </div>
 
                     <input
@@ -467,35 +526,35 @@ export const DebtsPage = ({ section }: DebtsPageProps) => {
                     />
                   </div>
                 </BodyContent>
-              </>
-            )}
 
-            {/* GRILLA DE TARJETAS */}
-            {loading && debts.length === 0 ? (
-              <div className="debts-loading-state">
-                <Loading />
-              </div>
-            ) : fetchError && debts.length === 0 ? null : filteredDebts.length === 0 ? (
-              <div className="debts-empty-state">
-                <p>No se encontraron cuentas de deuda con los filtros seleccionados.</p>
-              </div>
-            ) : (
-              <div className="debts-grid">
-                {filteredDebts.map((debt) => (
-                  <DebtCard
-                    key={debt.id}
-                    debt={debt}
-                    onSelectDebt={(d) => setSelectedDebtForLedger(d)}
-                    onEdit={handleOpenEditInitialAmount}
-                    onDelete={(d) => {
-                      setSelectedDebt(d);
-                      clearError();
-                      clearSuccess();
-                      openModal({ idModal: 'debt-delete-modal' });
-                    }}
-                  />
-                ))}
-              </div>
+                {/* GRILLA DE TARJETAS */}
+                {filteredDebts.length === 0 ? (
+                  <div className="debts-empty-state">
+                    <p>No se encontraron cuentas de deuda con los filtros seleccionados.</p>
+                  </div>
+                ) : (
+                  <div
+                    className={`debts-grid ${
+                      isRefreshing ? 'debts-section-refreshing' : ''
+                    }`}
+                  >
+                    {filteredDebts.map((debt) => (
+                      <DebtCard
+                        key={debt.id}
+                        debt={debt}
+                        onSelectDebt={(d) => setSelectedDebtForLedger(d)}
+                        onEdit={handleOpenEditInitialAmount}
+                        onDelete={(d) => {
+                          setSelectedDebt(d);
+                          clearError();
+                          clearSuccess();
+                          openModal({ idModal: 'debt-delete-modal' });
+                        }}
+                      />
+                    ))}
+                  </div>
+                )}
+              </>
             )}
           </div>
         </>

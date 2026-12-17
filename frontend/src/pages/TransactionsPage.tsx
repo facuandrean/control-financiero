@@ -1,5 +1,9 @@
 import { useCallback, useEffect, useState } from 'react';
-import { BsInfoCircle } from 'react-icons/bs';
+import {
+  BsArrowClockwise,
+  BsExclamationTriangle,
+  BsInfoCircle,
+} from 'react-icons/bs';
 import { BodyContent, BodyHeader } from '../components/layout';
 import { MainLayout } from '../components/layout/mainLayout/MainLayout';
 import { ModalPost } from '../components/layout/modal/ModalPost';
@@ -16,6 +20,7 @@ import {
   type PayInstallmentTarget,
 } from '../modules/transactions';
 import { useAccounts } from '../modules/accounts';
+import { ZYKAN_DATA_UPDATED_EVENT } from '../modules/assistant';
 import { useAuthStore } from '../store';
 import { closeModal, openModal } from '../utils/modal.utils';
 import type {
@@ -54,6 +59,9 @@ export const TransactionsPage = ({ section }: TransactionsPageProps) => {
   const {
     transactions,
     loading,
+    isFetching,
+    hasLoaded,
+    fetchError,
     error,
     success,
     fetchTransactions,
@@ -84,16 +92,30 @@ export const TransactionsPage = ({ section }: TransactionsPageProps) => {
   const { accounts, fetchAccounts } = useAccounts();
 
   const loadData = useCallback(async () => {
-    await fetchAccounts();
-    return fetchTransactions({
-      month: selectedMonth === 'all' ? undefined : selectedMonth,
-      year: selectedYear ? selectedYear : undefined,
-    });
+    await Promise.all([
+      fetchAccounts(),
+      fetchTransactions({
+        month: selectedMonth === 'all' ? undefined : selectedMonth,
+        year: selectedYear ? selectedYear : undefined,
+      }),
+    ]);
   }, [fetchAccounts, fetchTransactions, selectedMonth, selectedYear]);
 
   useEffect(() => {
     loadData();
   }, [loadData]);
+
+  useEffect(() => {
+    const handleDataUpdated = () => {
+      loadData();
+    };
+    window.addEventListener(ZYKAN_DATA_UPDATED_EVENT, handleDataUpdated);
+    return () =>
+      window.removeEventListener(ZYKAN_DATA_UPDATED_EVENT, handleDataUpdated);
+  }, [loadData]);
+
+  const isInitialLoading = !hasLoaded && !fetchError;
+  const isRefreshing = isFetching && hasLoaded;
 
   // Filtrado en memoria por tipo y búsqueda
   const filteredTransactions = transactions.filter((t) => {
@@ -170,6 +192,51 @@ export const TransactionsPage = ({ section }: TransactionsPageProps) => {
       />
 
       <div className="transactions-page-container">
+        {isRefreshing && (
+          <div
+            className="transactions-top-progress-bar"
+            role="status"
+            aria-label="Actualizando transacciones"
+          >
+            <div className="transactions-top-progress-indicator" />
+          </div>
+        )}
+
+        {isInitialLoading ? (
+          <div
+            className="transactions-initial-loading-state"
+            role="status"
+            aria-live="polite"
+          >
+            <Loading />
+            <p className="transactions-initial-loading-text">
+              Cargando transacciones...
+            </p>
+          </div>
+        ) : !hasLoaded && fetchError ? (
+          <div className="transactions-fetch-error-state" role="alert">
+            <div className="transactions-fetch-error-content">
+              <BsExclamationTriangle
+                size={20}
+                className="transactions-fetch-error-icon"
+              />
+              <div className="transactions-fetch-error-text">
+                <strong>No se pudieron cargar las transacciones</strong>
+                <span>{fetchError}</span>
+              </div>
+            </div>
+            <button
+              type="button"
+              className="btn-retry-transactions"
+              onClick={loadData}
+              disabled={isFetching}
+            >
+              <BsArrowClockwise size={15} />
+              {isFetching ? 'Reintentando...' : 'Reintentar'}
+            </button>
+          </div>
+        ) : (
+        <>
         {/* FILTROS Y SELECTORES DE FECHA */}
         <BodyContent className="transactions-controls-box">
           <div className="transactions-date-selector-row">
@@ -211,6 +278,19 @@ export const TransactionsPage = ({ section }: TransactionsPageProps) => {
           </div>
 
           <div className="transactions-type-pills">
+            {isRefreshing && (
+              <span
+                className="transactions-updating-pill"
+                role="status"
+                aria-live="polite"
+              >
+                <span
+                  className="spinner-border spinner-border-sm"
+                  aria-hidden="true"
+                />
+                Actualizando...
+              </span>
+            )}
             <button
               type="button"
               className={`btn-tx-filter-tag ${activeTypeFilter === 'all' ? 'active' : ''
@@ -246,31 +326,57 @@ export const TransactionsPage = ({ section }: TransactionsPageProps) => {
           </div>
         </BodyContent>
 
+        {fetchError && (
+          <div className="transactions-fetch-error-state" role="alert">
+            <div className="transactions-fetch-error-content">
+              <BsExclamationTriangle
+                size={20}
+                className="transactions-fetch-error-icon"
+              />
+              <div className="transactions-fetch-error-text">
+                <strong>No se pudieron actualizar las transacciones</strong>
+                <span>{fetchError}</span>
+              </div>
+            </div>
+            <button
+              type="button"
+              className="btn-retry-transactions"
+              onClick={loadData}
+              disabled={isFetching}
+            >
+              <BsArrowClockwise size={15} />
+              {isFetching ? 'Reintentando...' : 'Reintentar'}
+            </button>
+          </div>
+        )}
+
         {/* MÉTRICAS FINANCIERAS */}
-        <TransactionMetrics transactions={filteredTransactions} />
+        <div className={isRefreshing ? 'transactions-section-refreshing' : undefined}>
+          <TransactionMetrics transactions={filteredTransactions} />
+        </div>
 
         {/* LISTA AGRUPADA DE TRANSACCIONES */}
-        <BodyContent className="transactions-list-container">
-          {loading && transactions.length === 0 ? (
-            <div className="transactions-loading-state">
-              <Loading />
-            </div>
-          ) : (
-            <TransactionList
-              transactions={filteredTransactions}
-              onDelete={(tx) => {
-                setSelectedTransaction(tx);
-                clearError();
-                clearSuccess();
-                openModal({ idModal: 'transaction-delete-modal' });
-              }}
-              onViewDetails={(tx) => {
-                setDetailTransaction(tx);
-                openModal({ idModal: 'transaction-details-modal' });
-              }}
-            />
-          )}
+        <BodyContent
+          className={`transactions-list-container ${
+            isRefreshing ? 'transactions-section-refreshing' : ''
+          }`}
+        >
+          <TransactionList
+            transactions={filteredTransactions}
+            onDelete={(tx) => {
+              setSelectedTransaction(tx);
+              clearError();
+              clearSuccess();
+              openModal({ idModal: 'transaction-delete-modal' });
+            }}
+            onViewDetails={(tx) => {
+              setDetailTransaction(tx);
+              openModal({ idModal: 'transaction-details-modal' });
+            }}
+          />
         </BodyContent>
+        </>
+        )}
       </div>
 
       {/* MODAL CREAR TRANSACCIÓN */}

@@ -1,4 +1,5 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { isAxiosError } from 'axios';
 import { api } from '../../../api/axios';
 import { useClear } from '../../../hooks/useClear';
 import { getLocalDateString } from '../../../utils/date.utils';
@@ -13,9 +14,13 @@ import type {
 export const useDebts = () => {
   const [debts, setDebts] = useState<Debt[]>([]);
   const [loading, setLoading] = useState(false);
+  const [isFetching, setIsFetching] = useState(false);
+  const [hasLoaded, setHasLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [fetchError, setFetchError] = useState<string | null>(null);
   const [success, setSuccess] = useState<string | null>(null);
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const requestSeqRef = useRef(0);
 
   const clearError = useCallback(() => setError(null), []);
   const clearFetchError = useCallback(() => setFetchError(null), []);
@@ -24,11 +29,24 @@ export const useDebts = () => {
   useClear({ message: error, clearMessage: clearError, time: 5000 });
   useClear({ message: success, clearMessage: clearSuccess, time: 4000 });
 
+  useEffect(() => {
+    return () => {
+      abortControllerRef.current?.abort();
+    };
+  }, []);
+
   const fetchDebts = useCallback(async () => {
-    setLoading(true);
+    abortControllerRef.current?.abort();
+    const controller = new AbortController();
+    abortControllerRef.current = controller;
+    const requestId = ++requestSeqRef.current;
+
+    setIsFetching(true);
     setFetchError(null);
     try {
-      const response = await api.get('/debts');
+      const response = await api.get('/debts', { signal: controller.signal });
+      if (requestId !== requestSeqRef.current) return;
+
       const rawList: Debt[] = Array.isArray(response.data)
         ? response.data
         : response.data.data || [];
@@ -75,16 +93,32 @@ export const useDebts = () => {
       });
 
       setDebts(normalizedList);
+      setHasLoaded(true);
       setFetchError(null);
-    } catch (err: any) {
-      if (err.response?.status === 404) {
+    } catch (err: unknown) {
+      if (
+        controller.signal.aborted ||
+        (isAxiosError(err) && err.code === 'ERR_CANCELED') ||
+        (err instanceof Error && err.name === 'CanceledError')
+      ) {
+        return;
+      }
+      if (requestId !== requestSeqRef.current) return;
+
+      if (isAxiosError(err) && err.response?.status === 404) {
         setDebts([]);
+        setHasLoaded(true);
         setFetchError(null);
       } else {
-        setFetchError(err.response?.data?.message || 'Error al cargar las deudas');
+        const msg =
+          (isAxiosError(err) ? err.response?.data?.message : undefined) ||
+          'Error al cargar las deudas';
+        setFetchError(msg);
       }
     } finally {
-      setLoading(false);
+      if (requestId === requestSeqRef.current) {
+        setIsFetching(false);
+      }
     }
   }, []);
 
@@ -250,6 +284,8 @@ export const useDebts = () => {
   return {
     debts,
     loading,
+    isFetching,
+    hasLoaded,
     error,
     fetchError,
     success,
